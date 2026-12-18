@@ -1,0 +1,18 @@
+{
+  "name": "trust-pos-payment-backend",
+  "version": "1.1.0",
+  "description": "Lahza (Bank of Palestine) & optional Stripe payment backend for Trust POS (VISA & Mastercard)",
+  "main": "lahza-server.js",
+  "scripts": {
+    "start": "node lahza-server.js",
+    "start:lahza": "node lahza-server.js",
+    "start:stripe": "node stripe-server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "helmet": "^8.0.0",
+    "stripe": "^17.6.0"
+  }
+}

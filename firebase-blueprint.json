@@ -1,0 +1,114 @@
+{
+  "entities": {
+    "StoreConfig": {
+      "title": "StoreConfig",
+      "description": "Organization details, invoice sequence, and subscription state for a user.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner UID" },
+        "storeName": { "type": "string", "description": "Organization display name" },
+        "address": { "type": "string", "description": "Business address" },
+        "phone": { "type": "string", "description": "Business phone number" },
+        "currency": { "type": "string", "description": "Currency symbol" },
+        "invoiceSeq": { "type": "integer", "description": "Sequential invoice counter" },
+        "trialUsed": { "type": "boolean", "description": "Whether 7-day free trial was used" },
+        "subActive": { "type": "boolean", "description": "Whether subscription is active" },
+        "subDays": { "type": "integer", "description": "Subscription duration days" },
+        "subExpiresAt": { "type": "integer", "description": "Subscription expiry epoch milliseconds" },
+        "subPlan": { "type": "string", "description": "Active plan key" },
+        "subNote": { "type": "string", "description": "Subscription status note" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp" }
+      },
+      "required": [
+        "userId", "storeName", "address", "phone", "currency", "invoiceSeq",
+        "trialUsed", "subActive", "subDays", "subExpiresAt", "subPlan", "subNote",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Inventory catalog item for point of sale.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner UID" },
+        "name": { "type": "string", "description": "Product name" },
+        "cat": { "type": "string", "description": "Category name" },
+        "cost": { "type": "number", "description": "Unit purchase cost" },
+        "price": { "type": "number", "description": "Unit sale price" },
+        "stock": { "type": "integer", "description": "Available quantity" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp" }
+      },
+      "required": ["userId", "name", "cat", "cost", "price", "stock", "createdAt", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Issued point of sale invoice with bounded line items.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner UID" },
+        "no": { "type": "integer", "description": "Invoice sequential number" },
+        "dateStr": { "type": "string", "description": "Formatted display date" },
+        "ts": { "type": "integer", "description": "Invoice timestamp epoch milliseconds" },
+        "items": { "type": "array", "description": "Bounded array of invoice line items" },
+        "subtotal": { "type": "number", "description": "Pre-discount subtotal" },
+        "discount": { "type": "number", "description": "Discount amount" },
+        "total": { "type": "number", "description": "Net due total" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp" }
+      },
+      "required": ["userId", "no", "dateStr", "ts", "items", "subtotal", "discount", "total", "createdAt", "updatedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Recorded business expense.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner UID" },
+        "title": { "type": "string", "description": "Expense description" },
+        "amount": { "type": "number", "description": "Expense amount" },
+        "ts": { "type": "integer", "description": "Expense timestamp epoch milliseconds" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp" }
+      },
+      "required": ["userId", "title", "amount", "ts", "createdAt", "updatedAt"]
+    },
+    "Debt": {
+      "title": "Debt",
+      "description": "Recorded customer or supplier debt.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner UID" },
+        "name": { "type": "string", "description": "Debtor name" },
+        "amount": { "type": "number", "description": "Debt amount" },
+        "ts": { "type": "integer", "description": "Debt timestamp epoch milliseconds" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp" }
+      },
+      "required": ["userId", "name", "amount", "ts", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/config/{configId}": {
+      "schema": { "$ref": "#/entities/StoreConfig" },
+      "description": "User store configuration and subscription status"
+    },
+    "/users/{userId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "User inventory products"
+    },
+    "/users/{userId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "User issued POS invoices"
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "User business expenses"
+    },
+    "/users/{userId}/debts/{debtId}": {
+      "schema": { "$ref": "#/entities/Debt" },
+      "description": "User customer/supplier debts"
+    }
+  }
+}

@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: trust-pos-lahza-gateway
+    runtime: node
+    rootDir: backend
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: LAHZA_SECRET_KEY
+        sync: false
+      - key: LAHZA_DEFAULT_EMAIL
+        value: customer@trustpos.app

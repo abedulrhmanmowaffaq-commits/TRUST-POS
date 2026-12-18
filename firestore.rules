@@ -1,0 +1,189 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamps(data) {
+      return data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidStoreConfig(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 80 &&
+             data.address is string && data.address.size() <= 160 &&
+             data.phone is string && data.phone.size() <= 40 &&
+             data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 12 &&
+             data.invoiceSeq is int && data.invoiceSeq >= 0 &&
+             data.trialUsed is bool &&
+             data.subActive is bool &&
+             data.subDays is int && data.subDays >= 0 &&
+             data.subExpiresAt is int && data.subExpiresAt >= 0 &&
+             data.subPlan is string && data.subPlan.size() <= 32 &&
+             data.subNote is string && data.subNote.size() <= 120 &&
+             isValidTimestamps(data);
+    }
+
+    function isValidProduct(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.cat is string && data.cat.size() >= 1 && data.cat.size() <= 60 &&
+             data.cost is number && data.cost >= 0 &&
+             data.price is number && data.price >= 0 &&
+             data.stock is int && data.stock >= 0 &&
+             isValidTimestamps(data);
+    }
+
+    function isValidInvoice(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.no is int && data.no >= 1 &&
+             data.dateStr is string && data.dateStr.size() >= 1 && data.dateStr.size() <= 40 &&
+             data.ts is int && data.ts >= 0 &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 50 &&
+             data.items[0] is map &&
+             data.subtotal is number && data.subtotal >= 0 &&
+             data.discount is number && data.discount >= 0 &&
+             data.total is number && data.total >= 0 &&
+             isValidTimestamps(data);
+    }
+
+    function isValidExpense(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.amount is number && data.amount >= 0 &&
+             data.ts is int && data.ts >= 0 &&
+             isValidTimestamps(data);
+    }
+
+    function isValidDebt(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.amount is number && data.amount >= 0 &&
+             data.ts is int && data.ts >= 0 &&
+             isValidTimestamps(data);
+    }
+
+    match /users/{userId} {
+      match /config/{configId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(configId);
+        allow create: if isOwner(userId) &&
+                         isValidId(configId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'storeName', 'address', 'phone', 'currency', 'invoiceSeq',
+                           'trialUsed', 'subActive', 'subDays', 'subExpiresAt', 'subPlan', 'subNote',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'storeName', 'address', 'phone', 'currency', 'invoiceSeq',
+                           'trialUsed', 'subActive', 'subDays', 'subExpiresAt', 'subPlan', 'subNote',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidStoreConfig(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(configId) &&
+                         isValidStoreConfig(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['storeName', 'address', 'phone', 'currency', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['invoiceSeq', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['trialUsed', 'subActive', 'subDays', 'subExpiresAt', 'subPlan', 'subNote', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['storeName', 'address', 'phone', 'currency', 'invoiceSeq', 'updatedAt'])
+                         );
+        allow delete: if isOwner(userId) && isValidId(configId);
+      }
+
+      match /products/{productId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(productId);
+        allow create: if isOwner(userId) &&
+                         isValidId(productId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'cat', 'cost', 'price', 'stock', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'cat', 'cost', 'price', 'stock', 'createdAt', 'updatedAt']) &&
+                         isValidProduct(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(productId) &&
+                         isValidProduct(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'updatedAt']) ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'cat', 'cost', 'price', 'stock', 'updatedAt'])
+                         );
+        allow delete: if isOwner(userId) && isValidId(productId);
+      }
+
+      match /invoices/{invoiceId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(invoiceId);
+        allow create: if isOwner(userId) &&
+                         isValidId(invoiceId) &&
+                         incoming().keys().hasAll(['userId', 'no', 'dateStr', 'ts', 'items', 'subtotal', 'discount', 'total', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'no', 'dateStr', 'ts', 'items', 'subtotal', 'discount', 'total', 'createdAt', 'updatedAt']) &&
+                         isValidInvoice(incoming(), userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(invoiceId);
+      }
+
+      match /expenses/{expenseId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(expenseId);
+        allow create: if isOwner(userId) &&
+                         isValidId(expenseId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'amount', 'ts', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'amount', 'ts', 'createdAt', 'updatedAt']) &&
+                         isValidExpense(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(expenseId) &&
+                         isValidExpense(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'amount', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(expenseId);
+      }
+
+      match /debts/{debtId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(debtId);
+        allow create: if isOwner(userId) &&
+                         isValidId(debtId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'amount', 'ts', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'amount', 'ts', 'createdAt', 'updatedAt']) &&
+                         isValidDebt(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(debtId) &&
+                         isValidDebt(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'amount', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(debtId);
+      }
+    }
+  }
+}

@@ -1,0 +1,362 @@
+package com.example.util
+
+import android.net.Uri
+import com.example.BuildConfig
+import com.example.model.PlanType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+enum class GatewayProvider {
+    LAHZA,
+    STRIPE,
+    NONE
+}
+
+sealed class CheckoutLaunchResult {
+    data class OpenUrl(val url: String, val reference: String? = null) : CheckoutLaunchResult()
+    data object NotConfigured : CheckoutLaunchResult()
+    data class Error(val message: String) : CheckoutLaunchResult()
+}
+
+sealed class GatewayVerifyResult {
+    data class Paid(val reference: String, val planKey: String, val days: Long) : GatewayVerifyResult()
+    data class Pending(val status: String) : GatewayVerifyResult()
+    data object NotConfigured : GatewayVerifyResult()
+    data class Error(val message: String) : GatewayVerifyResult()
+}
+
+sealed class StripeChargeResult {
+    data class Succeeded(val paymentIntentId: String) : StripeChargeResult()
+    data class Requires3ds(val nextActionUrl: String) : StripeChargeResult()
+    data object NotConfigured : StripeChargeResult()
+    data class Error(val message: String) : StripeChargeResult()
+}
+
+object PaymentGatewayClient {
+    private const val STRIPE_PAYMENT_METHODS_URL = "https://api.stripe.com/v1/payment_methods"
+
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .build()
+
+    private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+
+    private fun isPlaceholder(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return true
+        val upper = trimmed.uppercase()
+        return "MY_" in upper || "YOUR_" in upper || "PLACEHOLDER" in upper
+    }
+
+    fun isValidPublishableKey(raw: String = BuildConfig.STRIPE_PUBLISHABLE_KEY): Boolean {
+        val trimmed = raw.trim()
+        if (isPlaceholder(trimmed)) return false
+        return (trimmed.startsWith("pk_live_") || trimmed.startsWith("pk_test_")) && trimmed.length >= 20
+    }
+
+    fun isValidHttpsUrl(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (isPlaceholder(trimmed)) return false
+        val uri = runCatching { Uri.parse(trimmed) }.getOrNull() ?: return false
+        return uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()
+    }
+
+    fun isBackendConfigured(): Boolean = isValidHttpsUrl(BuildConfig.PAYMENT_BACKEND_URL)
+
+    fun isLahzaLinkConfigured(plan: PlanType): Boolean = isValidHttpsUrl(lahzaLinkForPlan(plan))
+
+    fun isLahzaConfigured(plan: PlanType): Boolean =
+        isLahzaLinkConfigured(plan) || isBackendConfigured()
+
+    fun isPaymentLinkConfigured(plan: PlanType): Boolean = isValidHttpsUrl(stripeLinkForPlan(plan))
+
+    fun isDirectCardGatewayConfigured(): Boolean = isValidPublishableKey() && isBackendConfigured()
+
+    fun isStripeConfigured(plan: PlanType): Boolean =
+        isDirectCardGatewayConfigured() || isPaymentLinkConfigured(plan)
+
+    fun isConfiguredForPlan(plan: PlanType): Boolean =
+        isLahzaConfigured(plan) || isStripeConfigured(plan)
+
+    fun activeProvider(plan: PlanType): GatewayProvider = when {
+        isLahzaConfigured(plan) -> GatewayProvider.LAHZA
+        isStripeConfigured(plan) -> GatewayProvider.STRIPE
+        else -> GatewayProvider.NONE
+    }
+
+    private fun lahzaLinkForPlan(plan: PlanType): String = when (plan) {
+        PlanType.MONTHLY -> BuildConfig.LAHZA_MONTHLY_LINK.trim()
+        PlanType.YEARLY -> BuildConfig.LAHZA_YEARLY_LINK.trim()
+    }
+
+    private fun stripeLinkForPlan(plan: PlanType): String = when (plan) {
+        PlanType.MONTHLY -> BuildConfig.STRIPE_MONTHLY_LINK.trim()
+        PlanType.YEARLY -> BuildConfig.STRIPE_YEARLY_LINK.trim()
+    }
+
+    private fun resolveLahzaEndpoint(endpointPath: String): String {
+        val base = BuildConfig.PAYMENT_BACKEND_URL.trim().trimEnd('/')
+        val cleanBase = base
+            .removeSuffix("/api/lahza/initialize")
+            .removeSuffix("/api/stripe/create-checkout-session")
+            .removeSuffix("/api/stripe/charge-payment-method")
+            .trimEnd('/')
+        return "$cleanBase$endpointPath"
+    }
+
+    private fun resolveStripeEndpoint(endpointPath: String): String {
+        val base = BuildConfig.PAYMENT_BACKEND_URL.trim().trimEnd('/')
+        val cleanBase = base
+            .removeSuffix("/api/lahza/initialize")
+            .removeSuffix("/api/stripe/create-checkout-session")
+            .removeSuffix("/api/stripe/charge-payment-method")
+            .trimEnd('/')
+        return "$cleanBase$endpointPath"
+    }
+
+    suspend fun createLahzaCheckoutSession(
+        plan: PlanType,
+        currencyCode: String,
+        deviceId: String
+    ): CheckoutLaunchResult {
+        val directLink = lahzaLinkForPlan(plan)
+        if (isValidHttpsUrl(directLink)) {
+            val uri = Uri.parse(directLink).buildUpon()
+                .appendQueryParameter("reference", "TPOS-${plan.key.uppercase()}-$deviceId")
+                .build()
+            return CheckoutLaunchResult.OpenUrl(uri.toString(), null)
+        }
+
+        if (!isBackendConfigured()) {
+            return CheckoutLaunchResult.NotConfigured
+        }
+
+        val supportedCur = currencyCode.trim().uppercase().let {
+            if (it == "ILS" || it == "JOD") it else "USD"
+        }
+        val endpoint = resolveLahzaEndpoint("/api/lahza/initialize")
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val payload = JSONObject().apply {
+                    put("plan", plan.key)
+                    put("currency", supportedCur)
+                    put("deviceId", deviceId)
+                }
+                val req = Request.Builder()
+                    .url(endpoint)
+                    .post(payload.toString().toRequestBody(JSON_MEDIA))
+                    .header("Accept", "application/json")
+                    .build()
+
+                httpClient.newCall(req).execute().use { resp ->
+                    val rawBody = resp.body?.string().orEmpty()
+                    val json = runCatching { JSONObject(rawBody) }.getOrNull()
+                    if (!resp.isSuccessful) {
+                        val errMsg = json?.optString("error").orEmpty().ifBlank { "Lahza HTTP ${resp.code}" }
+                        return@runCatching CheckoutLaunchResult.Error(errMsg)
+                    }
+                    val url = json?.optString("checkoutUrl").orEmpty()
+                        .ifBlank { json?.optString("authorization_url").orEmpty() }
+                    val ref = json?.optString("reference").orEmpty().ifBlank { null }
+                    if (!isValidHttpsUrl(url)) {
+                        return@runCatching CheckoutLaunchResult.Error("Invalid checkout URL returned by Lahza server")
+                    }
+                    CheckoutLaunchResult.OpenUrl(url, ref)
+                }
+            }.getOrElse { ex ->
+                CheckoutLaunchResult.Error(ex.message ?: "Lahza gateway connection failed")
+            }
+        }
+    }
+
+    suspend fun verifyLahzaTransaction(reference: String): GatewayVerifyResult {
+        val cleanRef = reference.trim()
+        if (cleanRef.isEmpty()) {
+            return GatewayVerifyResult.Error("Missing transaction reference")
+        }
+        if (!isBackendConfigured()) {
+            return GatewayVerifyResult.NotConfigured
+        }
+        val endpoint = resolveLahzaEndpoint("/api/lahza/verify/${Uri.encode(cleanRef)}")
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url(endpoint)
+                    .get()
+                    .header("Accept", "application/json")
+                    .build()
+
+                httpClient.newCall(req).execute().use { resp ->
+                    val rawBody = resp.body?.string().orEmpty()
+                    val json = runCatching { JSONObject(rawBody) }.getOrNull()
+                    if (!resp.isSuccessful) {
+                        val errMsg = json?.optString("error").orEmpty().ifBlank { "Verify HTTP ${resp.code}" }
+                        return@runCatching GatewayVerifyResult.Error(errMsg)
+                    }
+                    val paid = json?.optBoolean("paid", false) == true
+                    val status = json?.optString("status").orEmpty().ifBlank { "pending" }
+                    if (paid) {
+                        GatewayVerifyResult.Paid(
+                            reference = json?.optString("reference").orEmpty().ifBlank { cleanRef },
+                            planKey = json?.optString("plan").orEmpty().ifBlank { "monthly" },
+                            days = json?.optLong("days", 30L) ?: 30L
+                        )
+                    } else {
+                        GatewayVerifyResult.Pending(status)
+                    }
+                }
+            }.getOrElse { ex ->
+                GatewayVerifyResult.Error(ex.message ?: "Failed to verify Lahza payment")
+            }
+        }
+    }
+
+    suspend fun createCheckoutSession(
+        plan: PlanType,
+        currencyCode: String,
+        deviceId: String
+    ): CheckoutLaunchResult {
+        val directLink = stripeLinkForPlan(plan)
+        if (isValidHttpsUrl(directLink)) {
+            val uri = Uri.parse(directLink).buildUpon()
+                .appendQueryParameter("client_reference_id", deviceId)
+                .build()
+            return CheckoutLaunchResult.OpenUrl(uri.toString())
+        }
+
+        if (!isBackendConfigured()) {
+            return CheckoutLaunchResult.NotConfigured
+        }
+
+        val endpoint = resolveStripeEndpoint("/api/stripe/create-checkout-session")
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val payload = JSONObject().apply {
+                    put("plan", plan.key)
+                    put("amountUsd", plan.priceUsd.toInt())
+                    put("currency", currencyCode.lowercase())
+                    put("deviceId", deviceId)
+                    put("paymentMethod", "card")
+                }
+                val req = Request.Builder()
+                    .url(endpoint)
+                    .post(payload.toString().toRequestBody(JSON_MEDIA))
+                    .header("Accept", "application/json")
+                    .build()
+
+                httpClient.newCall(req).execute().use { resp ->
+                    val rawBody = resp.body?.string().orEmpty()
+                    val json = runCatching { JSONObject(rawBody) }.getOrNull()
+                    if (!resp.isSuccessful) {
+                        val errMsg = json?.optString("error").orEmpty().ifBlank { "Gateway HTTP ${resp.code}" }
+                        return@runCatching CheckoutLaunchResult.Error(errMsg)
+                    }
+                    val url = json?.optString("checkoutUrl").orEmpty().ifBlank { json?.optString("url").orEmpty() }
+                    if (!isValidHttpsUrl(url)) {
+                        return@runCatching CheckoutLaunchResult.Error("Invalid checkout URL returned by gateway backend")
+                    }
+                    CheckoutLaunchResult.OpenUrl(url)
+                }
+            }.getOrElse { ex ->
+                CheckoutLaunchResult.Error(ex.message ?: "Gateway connection failed")
+            }
+        }
+    }
+
+    suspend fun tokenizeAndChargeWithStripe(
+        cardHolderName: String,
+        cardNumberDigits: String,
+        expiryDigitsMmYy: String,
+        cvvDigits: String,
+        plan: PlanType,
+        currencyCode: String,
+        deviceId: String
+    ): StripeChargeResult {
+        if (!isDirectCardGatewayConfigured()) {
+            return StripeChargeResult.NotConfigured
+        }
+        val publishableKey = BuildConfig.STRIPE_PUBLISHABLE_KEY.trim()
+        val expMonth = expiryDigitsMmYy.take(2)
+        val expYear = "20${expiryDigitsMmYy.drop(2).take(2)}"
+        val chargeEndpoint = resolveStripeEndpoint("/api/stripe/charge-payment-method")
+
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val stripeForm = FormBody.Builder()
+                    .add("type", "card")
+                    .add("card[number]", cardNumberDigits)
+                    .add("card[exp_month]", expMonth)
+                    .add("card[exp_year]", expYear)
+                    .add("card[cvc]", cvvDigits)
+                    .add("billing_details[name]", cardHolderName.trim())
+                    .build()
+
+                val stripeReq = Request.Builder()
+                    .url(STRIPE_PAYMENT_METHODS_URL)
+                    .post(stripeForm)
+                    .header("Authorization", "Bearer $publishableKey")
+                    .header("Accept", "application/json")
+                    .build()
+
+                val paymentMethodId = httpClient.newCall(stripeReq).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    val json = runCatching { JSONObject(raw) }.getOrNull()
+                    if (!resp.isSuccessful) {
+                        val stripeErr = json?.optJSONObject("error")?.optString("message")
+                            ?.takeIf { it.isNotBlank() }
+                            ?: "Stripe card verification failed (HTTP ${resp.code})"
+                        return@runCatching StripeChargeResult.Error(stripeErr)
+                    }
+                    val pmId = json?.optString("id").orEmpty()
+                    if (!pmId.startsWith("pm_")) {
+                        return@runCatching StripeChargeResult.Error("Invalid PaymentMethod token returned by Stripe")
+                    }
+                    pmId
+                }
+
+                val backendPayload = JSONObject().apply {
+                    put("paymentMethodId", paymentMethodId)
+                    put("plan", plan.key)
+                    put("currency", currencyCode.lowercase())
+                    put("deviceId", deviceId)
+                }
+                val backendReq = Request.Builder()
+                    .url(chargeEndpoint)
+                    .post(backendPayload.toString().toRequestBody(JSON_MEDIA))
+                    .header("Accept", "application/json")
+                    .build()
+
+                httpClient.newCall(backendReq).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    val json = runCatching { JSONObject(raw) }.getOrNull()
+                    if (!resp.isSuccessful) {
+                        val errMsg = json?.optString("error")?.takeIf { it.isNotBlank() }
+                            ?: "Payment confirmation failed (HTTP ${resp.code})"
+                        return@runCatching StripeChargeResult.Error(errMsg)
+                    }
+                    val paid = json?.optBoolean("paid", false) == true
+                    val piId = json?.optString("paymentIntentId").orEmpty()
+                    if (paid) {
+                        return@runCatching StripeChargeResult.Succeeded(piId.ifBlank { paymentMethodId })
+                    }
+                    val nextUrl = json?.optString("nextActionUrl").orEmpty()
+                    if (isValidHttpsUrl(nextUrl)) {
+                        return@runCatching StripeChargeResult.Requires3ds(nextUrl)
+                    }
+                    val status = json?.optString("status").orEmpty().ifBlank { "incomplete" }
+                    StripeChargeResult.Error("Stripe PaymentIntent status: $status")
+                }
+            }.getOrElse { ex ->
+                StripeChargeResult.Error(ex.message ?: "Stripe gateway connection failed")
+            }
+        }
+    }
+}

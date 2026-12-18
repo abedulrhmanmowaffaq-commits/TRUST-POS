@@ -1,0 +1,679 @@
+package com.example
+
+import android.content.Context
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.PointOfSale
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.Assessment
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.PointOfSale
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.auth.authStateFlow
+import com.example.auth.signOut
+import com.example.data.PosRepository
+import com.example.model.AppStrings
+import com.example.model.AppTranslations
+import com.example.model.LocalAppStrings
+import com.example.model.LocalLanguageCode
+import com.example.model.PosCalculators
+import com.example.model.ReportRange
+import com.example.model.WorldLanguages
+import com.example.ui.components.CurrencyPickerDialog
+import com.example.ui.components.FlashMessageBanner
+import com.example.ui.components.LanguagePickerDialog
+import com.example.ui.components.LedgerCard
+import com.example.ui.components.PosTopHeader
+import com.example.ui.components.SubscriptionLockedCard
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.InventoryScreen
+import com.example.ui.screens.InvoicesScreen
+import com.example.ui.screens.ManageScreen
+import com.example.ui.screens.PosScreen
+import com.example.ui.screens.ReportsScreen
+import com.example.ui.screens.SubscriptionSection
+import com.example.ui.theme.TrustPosTheme
+import com.example.util.PdfAndExportHelper
+import com.example.viewmodel.FlashKey
+import com.example.viewmodel.MainDestination
+import com.example.viewmodel.ManageSection
+import com.example.viewmodel.PosDashboardData
+import com.example.viewmodel.PosViewModel
+import com.example.viewmodel.UiState
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            TrustPosTheme {
+                AppContent()
+            }
+        }
+    }
+}
+
+@Composable
+fun AppContent() {
+    val rootContext = LocalContext.current
+    val auth = Firebase.auth
+    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val user = currentUser
+
+    var languageCode by remember { mutableStateOf(getSavedLanguageCode(rootContext)) }
+    var showLanguagePicker by remember { mutableStateOf(false) }
+    val strings = remember(languageCode) { AppTranslations.forCode(rootContext, languageCode) }
+    val layoutDirection = if (WorldLanguages.isRtl(languageCode)) LayoutDirection.Rtl else LayoutDirection.Ltr
+
+    CompositionLocalProvider(
+        LocalAppStrings provides strings,
+        LocalLanguageCode provides languageCode,
+        LocalLayoutDirection provides layoutDirection
+    ) {
+        if (user == null) {
+            AuthScreen(
+                languageCode = languageCode,
+                onOpenLanguagePicker = { showLanguagePicker = true },
+                onAuthSuccess = { /* AuthStateListener updates currentUser reactively */ }
+            )
+        } else {
+            val uid = user.uid
+            androidx.compose.runtime.key(uid) {
+                val viewModel: PosViewModel = viewModel(
+                    key = uid,
+                    factory = viewModelFactory {
+                        initializer {
+                            val app = checkNotNull(this[APPLICATION_KEY]) {
+                                "APPLICATION_KEY missing from CreationExtras"
+                            }
+                            val databaseId = app.getString(R.string.firestore_database_id)
+                            val db = FirebaseFirestore.getInstance(databaseId)
+                            val devId = getOrCreateDeviceId(app)
+                            PosViewModel(PosRepository(db), uid, devId)
+                        }
+                    }
+                )
+                TrustPosShell(
+                    viewModel = viewModel,
+                    languageCode = languageCode,
+                    onOpenLanguagePicker = { showLanguagePicker = true }
+                )
+            }
+        }
+
+        if (showLanguagePicker) {
+            LanguagePickerDialog(
+                currentLanguageCode = languageCode,
+                onSelectLanguage = { selected ->
+                    val norm = WorldLanguages.normalizeCode(selected)
+                    languageCode = norm
+                    saveLanguageCode(rootContext, norm)
+                    showLanguagePicker = false
+                },
+                onDismiss = { showLanguagePicker = false }
+            )
+        }
+    }
+}
+
+private fun getSavedLanguageCode(context: Context): String {
+    val prefs = context.getSharedPreferences("trust_pos_prefs", Context.MODE_PRIVATE)
+    val saved = prefs.getString("app_language", WorldLanguages.DEFAULT_CODE)
+    return WorldLanguages.normalizeCode(saved ?: WorldLanguages.DEFAULT_CODE)
+}
+
+private fun saveLanguageCode(context: Context, code: String) {
+    val prefs = context.getSharedPreferences("trust_pos_prefs", Context.MODE_PRIVATE)
+    prefs.edit().putString("app_language", WorldLanguages.normalizeCode(code)).apply()
+}
+
+private fun localizedDestLabel(dest: MainDestination, s: AppStrings): String = when (dest) {
+    MainDestination.POS -> s.navPos
+    MainDestination.INVOICES -> s.navInvoices
+    MainDestination.INVENTORY -> s.navInventory
+    MainDestination.REPORTS -> s.navReports
+    MainDestination.MANAGE -> s.navManage
+}
+
+private fun localizedRangeText(range: ReportRange, s: AppStrings): String = when (range) {
+    ReportRange.TODAY -> s.rangeToday
+    ReportRange.WEEK -> s.rangeWeek
+    ReportRange.MONTH -> s.rangeMonth
+    ReportRange.QUARTER -> s.rangeQuarter
+    ReportRange.YEAR -> s.rangeYear
+    ReportRange.ALL -> s.rangeAll
+}
+
+private fun getOrCreateDeviceId(context: Context): String {
+    val prefs = context.getSharedPreferences("trust_pos_prefs", Context.MODE_PRIVATE)
+    val existing = prefs.getString("device_id", null)
+    if (!existing.isNullOrBlank()) return existing
+    val chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    val suffix = (1..6).map { chars.random() }.joinToString("")
+    val created = "THQ-$suffix"
+    prefs.edit().putString("device_id", created).apply()
+    return created
+}
+
+@Composable
+private fun TrustPosShell(
+    viewModel: PosViewModel,
+    languageCode: String,
+    onOpenLanguagePicker: () -> Unit
+) {
+    val s = LocalAppStrings.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val uiState by viewModel.dashboardState.collectAsStateWithLifecycle()
+    val draft by viewModel.draft.collectAsStateWithLifecycle()
+
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(5_000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+
+    var pendingJsonBackup by remember { mutableStateOf<String?>(null) }
+    var pendingCsvContent by remember { mutableStateOf<String?>(null) }
+    var showCurrencyPicker by remember { mutableStateOf(false) }
+    var showPaymentCurrencyPicker by remember { mutableStateOf(false) }
+
+    val createJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val json = pendingJsonBackup
+        pendingJsonBackup = null
+        if (uri != null && json != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+                viewModel.showFlashKey(FlashKey.JSON_BACKUP_SAVED)
+            } catch (e: Exception) {
+                viewModel.showFlash(e.message ?: "Error", isError = true)
+            }
+        }
+    }
+
+    val createCsvLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        val csv = pendingCsvContent
+        pendingCsvContent = null
+        if (uri != null && csv != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(csv.toByteArray(Charsets.UTF_8))
+                }
+                viewModel.showFlashKey(FlashKey.CSV_SAVED)
+            } catch (e: Exception) {
+                viewModel.showFlash(e.message ?: "Error", isError = true)
+            }
+        }
+    }
+
+    val openJsonLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val data = (uiState as? UiState.Success<PosDashboardData>)?.data ?: return@rememberLauncherForActivityResult
+        if (uri != null) {
+            try {
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+                viewModel.restoreBackup(data, text)
+            } catch (e: Exception) {
+                viewModel.showFlashKey(FlashKey.INVALID_BACKUP_FILE, isError = true)
+            }
+        }
+    }
+
+    val loadedData = (uiState as? UiState.Success<PosDashboardData>)?.data
+    val loadedSubStatus = loadedData?.let { PosCalculators.getSubscriptionStatus(it.config, nowMs) }
+    val isLockedAfterTrial = loadedData != null && loadedSubStatus != null &&
+        !loadedSubStatus.active && (loadedSubStatus.expired || loadedData.config.trialUsed)
+
+    BackHandler(enabled = !isLockedAfterTrial && draft.activeDestination != MainDestination.POS) {
+        viewModel.selectDestination(MainDestination.POS)
+    }
+
+    val navItems = listOf(
+        NavTabItem(MainDestination.POS, Icons.Filled.PointOfSale, Icons.Outlined.PointOfSale),
+        NavTabItem(MainDestination.INVOICES, Icons.AutoMirrored.Filled.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong),
+        NavTabItem(MainDestination.INVENTORY, Icons.Filled.Inventory2, Icons.Outlined.Inventory2),
+        NavTabItem(MainDestination.REPORTS, Icons.Filled.Assessment, Icons.Outlined.Assessment),
+        NavTabItem(MainDestination.MANAGE, Icons.Filled.Tune, Icons.Outlined.Tune)
+    )
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 840.dp
+
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            bottomBar = {
+                if (!useRail && !isLockedAfterTrial) {
+                    NavigationBar(windowInsets = WindowInsets.navigationBars) {
+                        navItems.forEach { item ->
+                            val selected = draft.activeDestination == item.dest
+                            val destLabel = localizedDestLabel(item.dest, s)
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = { viewModel.selectDestination(item.dest) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) item.filledIcon else item.outlinedIcon,
+                                        contentDescription = destLabel
+                                    )
+                                },
+                                label = { Text(destLabel) },
+                                modifier = Modifier.testTag("nav_${item.dest.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useRail && !isLockedAfterTrial) {
+                    NavigationRail(
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        navItems.forEach { item ->
+                            val selected = draft.activeDestination == item.dest
+                            val destLabel = localizedDestLabel(item.dest, s)
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { viewModel.selectDestination(item.dest) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) item.filledIcon else item.outlinedIcon,
+                                        contentDescription = destLabel
+                                    )
+                                },
+                                label = { Text(destLabel) },
+                                modifier = Modifier.testTag("rail_${item.dest.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    when (val state = uiState) {
+                        is UiState.Loading -> {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator()
+                            }
+                        }
+
+                        is UiState.Error -> {
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(max = 640.dp)
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                LedgerCard(title = s.connectionError) {
+                                    Text(state.message, color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+
+                        is UiState.Success -> {
+                            val data = state.data
+                            val subStatus = PosCalculators.getSubscriptionStatus(data.config, nowMs)
+                            val trialEndedOrExpired = !subStatus.active && (subStatus.expired || data.config.trialUsed)
+                            val scrollState = rememberScrollState()
+
+                            LaunchedEffect(trialEndedOrExpired) {
+                                if (trialEndedOrExpired &&
+                                    (draft.activeDestination != MainDestination.MANAGE || draft.activeManageSection != ManageSection.SUBSCRIPTION)
+                                ) {
+                                    viewModel.openSubscription()
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .widthIn(max = 920.dp)
+                                    .fillMaxWidth()
+                                    .verticalScroll(scrollState)
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                PosTopHeader(
+                                    config = data.config,
+                                    subStatus = subStatus,
+                                    languageCode = languageCode,
+                                    allowCurrencyEdit = !trialEndedOrExpired,
+                                    onLanguageClick = onOpenLanguagePicker,
+                                    onCurrencyClick = { showCurrencyPicker = true },
+                                    onBadgeClick = { viewModel.openSubscription() },
+                                    onSignOutClick = {
+                                        signOut(credentialManager, scope)
+                                    }
+                                )
+
+                                FlashMessageBanner(
+                                    banner = draft.flashBanner,
+                                    onDismiss = viewModel::clearFlash
+                                )
+
+                                val isSubscriptionScreen = draft.activeDestination == MainDestination.MANAGE &&
+                                    draft.activeManageSection == ManageSection.SUBSCRIPTION
+
+                                if (!subStatus.active && !isSubscriptionScreen) {
+                                    if (trialEndedOrExpired) {
+                                        SubscriptionSection(
+                                            config = data.config,
+                                            subStatus = subStatus,
+                                            deviceId = viewModel.deviceId,
+                                            paymentCurrencyCode = draft.paymentCurrencyCode,
+                                            onSelectPaymentCurrency = viewModel::selectPaymentCurrency,
+                                            onOpenPaymentCurrencyPicker = { showPaymentCurrencyPicker = true },
+                                            onStartTrial = { viewModel.startTrial(data.config) },
+                                            onActivateSub = { plan, pw -> viewModel.activateSubscription(data.config, plan, pw) },
+                                            onGatewayPaid = { plan, txId ->
+                                                viewModel.activateFromVerifiedGateway(
+                                                    config = data.config,
+                                                    plan = plan,
+                                                    paymentCurrencyCode = draft.paymentCurrencyCode,
+                                                    transactionId = txId
+                                                )
+                                            },
+                                            onStopSub = { pw, onDone -> viewModel.stopSubscription(data.config, pw, onDone) }
+                                        )
+                                    } else {
+                                        SubscriptionLockedCard(
+                                            expired = subStatus.expired,
+                                            onGoToSubscription = { viewModel.openSubscription() }
+                                        )
+                                    }
+                                } else {
+                                    when (draft.activeDestination) {
+                                        MainDestination.POS -> PosScreen(
+                                            config = data.config,
+                                            products = data.products,
+                                            draft = draft,
+                                            subStatus = subStatus,
+                                            onSelectProduct = viewModel::selectProductForPos,
+                                            onAddToCart = viewModel::addProductToCart,
+                                            onUpdateCartQty = viewModel::updateCartItemQty,
+                                            onDiscountChange = viewModel::updateDiscountText,
+                                            onClearCart = viewModel::clearCart,
+                                            onIssueAndPdf = {
+                                                viewModel.issueInvoice(data) { issued ->
+                                                    val pdfFile = PdfAndExportHelper.generateInvoicePdf(context, data.config, issued, s)
+                                                    PdfAndExportHelper.shareFile(
+                                                        context,
+                                                        pdfFile,
+                                                        "application/pdf",
+                                                        "${s.invoiceHash}${issued.formattedNo()}"
+                                                    )
+                                                }
+                                            },
+                                            onQuickGoInventory = { viewModel.selectDestination(MainDestination.INVENTORY) }
+                                        )
+
+                                        MainDestination.INVOICES -> InvoicesScreen(
+                                            config = data.config,
+                                            invoices = data.invoices,
+                                            onExportInvoicePdf = { inv ->
+                                                val file = PdfAndExportHelper.generateInvoicePdf(context, data.config, inv, s)
+                                                PdfAndExportHelper.shareFile(
+                                                    context,
+                                                    file,
+                                                    "application/pdf",
+                                                    "${s.invoiceHash}${inv.formattedNo()}"
+                                                )
+                                            },
+                                            onPrintInvoice = { inv ->
+                                                val file = PdfAndExportHelper.generateInvoicePdf(context, data.config, inv, s)
+                                                PdfAndExportHelper.printPdfFile(context, file, "Invoice-${inv.formattedNo()}")
+                                            }
+                                        )
+
+                                        MainDestination.INVENTORY -> InventoryScreen(
+                                            config = data.config,
+                                            products = data.products,
+                                            isBusy = draft.isBusy,
+                                            onLoadGroceryPreset = { viewModel.loadGroceryPreset(data.products) },
+                                            onDeleteAllProducts = { viewModel.deleteAllProducts(data.products) },
+                                            onAddProduct = { name, cat, cost, price, stock ->
+                                                viewModel.addProduct(name, cat, cost, price, stock, data.products.size)
+                                            },
+                                            onDeleteProduct = viewModel::deleteProduct
+                                        )
+
+                                        MainDestination.REPORTS -> ReportsScreen(
+                                            config = data.config,
+                                            products = data.products,
+                                            invoices = data.invoices,
+                                            expenses = data.expenses,
+                                            debts = data.debts,
+                                            selectedRange = draft.reportRange,
+                                            onSelectRange = viewModel::setReportRange,
+                                            onExportPdf = {
+                                                val yr = Calendar.getInstance().get(Calendar.YEAR)
+                                                val rep = PosCalculators.buildInventoryReport(
+                                                    draft.reportRange, data.products, data.invoices, data.expenses, data.debts
+                                                )
+                                                val (mRows, mTotal) = PosCalculators.buildMonthlySales(
+                                                    yr, data.products, data.invoices, data.expenses
+                                                )
+                                                val rLabel = localizedRangeText(draft.reportRange, s)
+                                                val file = PdfAndExportHelper.generateInventoryReportPdf(
+                                                    context, data.config, rep, data.products, mRows, mTotal, rLabel, yr, s, languageCode
+                                                )
+                                                PdfAndExportHelper.shareFile(context, file, "application/pdf", s.inventoryReportTitle)
+                                                viewModel.showFlashKey(FlashKey.INVENTORY_PDF_GENERATED)
+                                            },
+                                            onExportCsv = {
+                                                val yr = Calendar.getInstance().get(Calendar.YEAR)
+                                                val rep = PosCalculators.buildInventoryReport(
+                                                    draft.reportRange, data.products, data.invoices, data.expenses, data.debts
+                                                )
+                                                val (mRows, mTotal) = PosCalculators.buildMonthlySales(
+                                                    yr, data.products, data.invoices, data.expenses
+                                                )
+                                                val rLabel = localizedRangeText(draft.reportRange, s)
+                                                pendingCsvContent = PdfAndExportHelper.buildInventoryCsv(
+                                                    data.config, rep, data.products, mRows, mTotal, rLabel, yr, s, languageCode
+                                                )
+                                                val dateTag = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                                                createCsvLauncher.launch("inventory-report-$dateTag.csv")
+                                            },
+                                            onPrintReport = {
+                                                val yr = Calendar.getInstance().get(Calendar.YEAR)
+                                                val rep = PosCalculators.buildInventoryReport(
+                                                    draft.reportRange, data.products, data.invoices, data.expenses, data.debts
+                                                )
+                                                val (mRows, mTotal) = PosCalculators.buildMonthlySales(
+                                                    yr, data.products, data.invoices, data.expenses
+                                                )
+                                                val rLabel = localizedRangeText(draft.reportRange, s)
+                                                val file = PdfAndExportHelper.generateInventoryReportPdf(
+                                                    context, data.config, rep, data.products, mRows, mTotal, rLabel, yr, s, languageCode
+                                                )
+                                                PdfAndExportHelper.printPdfFile(context, file, "TrustPOS-Inventory-Report")
+                                            }
+                                        )
+
+                                        MainDestination.MANAGE -> ManageScreen(
+                                            activeSection = draft.activeManageSection,
+                                            subStatus = subStatus,
+                                            config = data.config,
+                                            debts = data.debts,
+                                            expenses = data.expenses,
+                                            invoices = data.invoices,
+                                            deviceId = viewModel.deviceId,
+                                            languageCode = languageCode,
+                                            paymentCurrencyCode = draft.paymentCurrencyCode,
+                                            isBusy = draft.isBusy,
+                                            onSelectSection = viewModel::openManageSection,
+                                            onAddDebt = viewModel::addDebt,
+                                            onDeleteDebt = viewModel::deleteDebt,
+                                            onAddExpense = viewModel::addExpense,
+                                            onDeleteExpense = viewModel::deleteExpense,
+                                            onSaveSettings = viewModel::saveSettings,
+                                            onOpenCurrencyPicker = { showCurrencyPicker = true },
+                                            onOpenLanguagePicker = onOpenLanguagePicker,
+                                            onSelectPaymentCurrency = viewModel::selectPaymentCurrency,
+                                            onOpenPaymentCurrencyPicker = { showPaymentCurrencyPicker = true },
+                                            onExportBackupPdf = {
+                                                val file = PdfAndExportHelper.generateBackupPdf(
+                                                    context, data.config, data.products, data.invoices, data.expenses, data.debts, s
+                                                )
+                                                PdfAndExportHelper.shareFile(context, file, "application/pdf", s.pdfBackup)
+                                                viewModel.showFlashKey(FlashKey.PDF_BACKUP_GENERATED)
+                                            },
+                                            onExportBackupJson = {
+                                                pendingJsonBackup = viewModel.buildBackupJson(data)
+                                                val dateTag = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                                                createJsonLauncher.launch("Backup-$dateTag.json")
+                                            },
+                                            onRestoreBackupJson = {
+                                                openJsonLauncher.launch(arrayOf("application/json", "*/*"))
+                                            },
+                                            onResetSales = { viewModel.resetSales(data.invoices) },
+                                            onStartTrial = { viewModel.startTrial(data.config) },
+                                            onActivateSub = { plan, pw -> viewModel.activateSubscription(data.config, plan, pw) },
+                                            onGatewayPaid = { plan, txId ->
+                                                viewModel.activateFromVerifiedGateway(
+                                                    config = data.config,
+                                                    plan = plan,
+                                                    paymentCurrencyCode = draft.paymentCurrencyCode,
+                                                    transactionId = txId
+                                                )
+                                            },
+                                            onStopSub = { pw, onDone -> viewModel.stopSubscription(data.config, pw, onDone) }
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    text = s.footerCopyright,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .align(Alignment.CenterHorizontally)
+                                        .padding(top = 6.dp, bottom = 12.dp)
+                                )
+                            }
+
+                            if (showCurrencyPicker) {
+                                CurrencyPickerDialog(
+                                    currentCurrency = data.config.currency,
+                                    onSelectCurrency = { selected ->
+                                        viewModel.updateCurrency(data.config, selected)
+                                        showCurrencyPicker = false
+                                    },
+                                    onDismiss = { showCurrencyPicker = false }
+                                )
+                            }
+
+                            if (showPaymentCurrencyPicker) {
+                                CurrencyPickerDialog(
+                                    currentCurrency = draft.paymentCurrencyCode,
+                                    onSelectCurrency = { selected ->
+                                        viewModel.selectPaymentCurrency(selected)
+                                        showPaymentCurrencyPicker = false
+                                    },
+                                    onDismiss = { showPaymentCurrencyPicker = false },
+                                    titleOverride = s.paymentCurrency,
+                                    initialIsoCodeMode = true,
+                                    showPlanEquivalent = true
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private data class NavTabItem(
+    val dest: MainDestination,
+    val filledIcon: ImageVector,
+    val outlinedIcon: ImageVector
+)

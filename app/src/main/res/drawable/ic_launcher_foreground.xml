@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle shadow under POS receipt card -->
+    <path
+        android:fillColor="#33082919"
+        android:pathData="M34,30 C34,27.8 35.8,26 38,26 L74,26 C76.2,26 78,27.8 78,30 L78,79 L72.5,75 L67,79 L61.5,75 L56,79 L50.5,75 L45,79 L39.5,75 L34,79 Z" />
+    <!-- Crisp cream receipt / ledger sheet -->
+    <path
+        android:fillColor="#F7F5F0"
+        android:pathData="M32,28 C32,25.8 33.8,24 36,24 L72,24 C74.2,24 76,25.8 76,28 L76,77 L70.5,73 L65,77 L59.5,73 L54,77 L48.5,73 L43,77 L37.5,73 L32,77 Z" />
+    <!-- Top emerald header band on receipt -->
+    <path
+        android:fillColor="#D4EDE0"
+        android:pathData="M38,31 L70,31 C71.1,31 72,31.9 72,33 L72,39 C72,40.1 71.1,41 70,41 L38,41 C36.9,41 36,40.1 36,39 L36,33 C36,31.9 36.9,31 38,31 Z" />
+    <!-- Line items -->
+    <path
+        android:fillColor="#1B7448"
+        android:pathData="M37,47 L57,47 C58.1,47 59,47.9 59,49 C59,50.1 58.1,51 57,51 L37,51 C35.9,51 35,50.1 35,49 C35,47.9 35.9,47 37,47 Z" />
+    <path
+        android:fillColor="#66736C"
+        android:pathData="M64,47 L71,47 C72.1,47 73,47.9 73,49 C73,50.1 72.1,51 71,51 L64,51 C62.9,51 62,50.1 62,49 C62,47.9 62.9,47 64,47 Z" />
+    <path
+        android:fillColor="#1B7448"
+        android:pathData="M37,56 L53,56 C54.1,56 55,56.9 55,58 C55,59.1 54.1,60 53,60 L37,60 C35.9,60 35,59.1 35,58 C35,56.9 35.9,56 37,56 Z" />
+    <path
+        android:fillColor="#66736C"
+        android:pathData="M64,56 L71,56 C72.1,56 73,56.9 73,58 C73,59.1 72.1,60 71,60 L64,60 C62.9,60 62,59.1 62,58 C62,56.9 62.9,56 64,56 Z" />
+    <!-- Verified Trust badge circle -->
+    <path
+        android:fillColor="#1B7448"
+        android:pathData="M67,56 A13,13 0 1,1 66.99,56 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#F7F5F0"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M61,69 L65,73 L73,64" />
+</vector>
