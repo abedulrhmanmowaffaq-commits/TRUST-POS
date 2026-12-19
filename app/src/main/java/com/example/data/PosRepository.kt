@@ -165,7 +165,7 @@ class PosRepository(
 
     private fun defaultConfigMap(uid: String): Map<String, Any> = mapOf(
         "userId" to uid,
-        "storeName" to "Organization Name",
+        "storeName" to PosConstants.BRAND_NAME,
         "address" to "",
         "phone" to "",
         "currency" to "$",
@@ -753,7 +753,9 @@ class PosRepository(
             }
 
             // Prepare new records (preserving subscription fields in config!)
-            val storeName = data.optString("storeName", "Organization Name").trim().ifEmpty { "Organization Name" }.take(80)
+            val storeName = data.optString("storeName", PosConstants.BRAND_NAME).trim().let {
+                if (it.isEmpty() || it.equals("Organization Name", ignoreCase = true) || it == "اسم المؤسسة") PosConstants.BRAND_NAME else it
+            }.take(80)
             val address = data.optString("address", "").trim().take(160)
             val phone = data.optString("phone", "").trim().take(40)
             val currency = data.optString("currency", "$").trim().ifEmpty { "$" }.take(12)

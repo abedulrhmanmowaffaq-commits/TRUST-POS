@@ -1,5 +1,7 @@
 require("dotenv").config();
 const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
 const express = require("express");
 const helmet = require("helmet");
 const cors = require("cors");
@@ -10,9 +12,15 @@ if (!lahzaSecretKey) {
   console.warn("[TrustPOS Lahza] Warning: LAHZA_SECRET_KEY is not set.");
 }
 
+const PUBLIC_DIR = path.join(__dirname, "public");
+const WEB_APP_HTML = path.join(PUBLIC_DIR, "index.html");
+
 const app = express();
 app.set("trust proxy", 1);
-app.use(helmet());
+app.use(helmet({
+  contentSecurityPolicy: false,
+  crossOriginEmbedderPolicy: false,
+}));
 app.use(cors());
 
 // Server-enforced plan pricing in lowest currency unit (USD cents)
@@ -207,17 +215,41 @@ app.get("/payment-cancel", (_req, res) => {
   res.type("html").send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Trust POS Payment Canceled</title></head><body style="font-family:system-ui,sans-serif;background:#f4f7f5;color:#111;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px"><div style="max-width:440px;background:#fff;padding:28px;border-radius:16px;box-shadow:0 8px 24px rgba(0,0,0,.08);text-align:center"><h2 style="color:#b45309;margin-top:0">Payment Canceled</h2><p>No charge was completed. Return to Trust POS whenever you wish to retry.</p></div></body></html>`);
 });
 
-app.get("/", (_req, res) => {
-  res.json({
+app.use(express.static(PUBLIC_DIR));
+
+function sendStatusJson(_req, res) {
+  return res.json({
     service: "Trust POS Lahza Payment Gateway (Bank of Palestine)",
     configured: Boolean(lahzaSecretKey),
+    webAppUrl: "/",
     endpoints: [
+      "GET /",
+      "GET /app",
+      "GET /status",
       "POST /api/lahza/initialize",
       "GET /api/lahza/verify/:reference",
       "POST /api/lahza/webhook",
       "GET /health",
     ],
   });
+}
+
+function sendWebApp(req, res) {
+  if (fs.existsSync(WEB_APP_HTML)) {
+    return res.sendFile(WEB_APP_HTML);
+  }
+  return sendStatusJson(req, res);
+}
+
+app.get("/app", sendWebApp);
+app.get("/pos", sendWebApp);
+app.get("/status", sendStatusJson);
+
+app.get("/", (req, res) => {
+  if (req.accepts("html") && fs.existsSync(WEB_APP_HTML)) {
+    return res.sendFile(WEB_APP_HTML);
+  }
+  return sendStatusJson(req, res);
 });
 
 app.get("/health", (_req, res) => {

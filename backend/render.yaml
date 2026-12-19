@@ -10,5 +10,7 @@ services:
     envVars:
       - key: LAHZA_SECRET_KEY
         sync: false
-      - key: LAHZA_DEFAULT_EMAIL
-        value: customer@trustpos.app
+      - key: USD_TO_ILS_RATE
+        value: "3.65"
+      - key: USD_TO_JOD_RATE
+        value: "0.709"

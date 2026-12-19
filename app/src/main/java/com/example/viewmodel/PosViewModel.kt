@@ -490,7 +490,7 @@ class PosViewModel(
             _draft.update { it.copy(isBusy = true) }
             repository.saveSettings(
                 userId = currentUserId,
-                storeName = config.storeName.ifBlank { "Organization Name" },
+                storeName = config.resolvedStoreName(),
                 address = config.address,
                 phone = config.phone,
                 currency = cleanCurrency

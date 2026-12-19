@@ -2,9 +2,11 @@ package com.example.util
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.os.Bundle
@@ -16,6 +18,7 @@ import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import androidx.core.content.FileProvider
+import com.example.R
 import com.example.model.AppStrings
 import com.example.model.Debt
 import com.example.model.Expense
@@ -96,7 +99,17 @@ object PdfAndExportHelper {
         val rightBodyPaint = Paint(bodyPaint).apply { textAlign = Paint.Align.RIGHT }
         val rightBoldPaint = Paint(boldPaint).apply { textAlign = Paint.Align.RIGHT }
 
-        canvas.drawText(config.storeName.ifBlank { s.salesInvoiceTitle }, MARGIN, 54f, titlePaint)
+        val logoBitmap = runCatching {
+            BitmapFactory.decodeResource(context.resources, R.drawable.trust_software_logo)
+        }.getOrNull()
+        val titleX = if (logoBitmap != null) {
+            canvas.drawBitmap(logoBitmap, null, RectF(MARGIN, 28f, MARGIN + 30f, 58f), null)
+            logoBitmap.recycle()
+            MARGIN + 38f
+        } else {
+            MARGIN
+        }
+        canvas.drawText(config.resolvedStoreName(), titleX, 50f, titlePaint)
         var rightY = 44f
         if (config.phone.isNotBlank()) {
             canvas.drawText(config.phone, PAGE_W - MARGIN, rightY, rightMutedPaint)
@@ -189,7 +202,7 @@ object PdfAndExportHelper {
 
         writer.centerTitle(
             s.inventoryReportTitle,
-            config.storeName,
+            config.resolvedStoreName(),
             listOfNotNull(
                 config.address.takeIf { it.isNotBlank() },
                 config.phone.takeIf { it.isNotBlank() }
@@ -300,7 +313,7 @@ object PdfAndExportHelper {
         val cur = config.currency
         writer.centerTitle(
             s.backupSummaryTitle,
-            config.storeName,
+            config.resolvedStoreName(),
             listOfNotNull(config.address.takeIf { it.isNotBlank() }, config.phone.takeIf { it.isNotBlank() }).joinToString("  ·  "),
             "${s.dateLabel}: ${SimpleDateFormat("M/d/yyyy, h:mm a", Locale.US).format(Date())}"
         )
@@ -370,7 +383,7 @@ object PdfAndExportHelper {
         val locale = Locale.forLanguageTag(languageCode)
         val locMonths = DateFormatSymbols.getInstance(locale).months
         val rows = mutableListOf<List<String>>()
-        rows.add(listOf("${s.inventoryReportTitle} - ${config.storeName}", rangeLabel, SimpleDateFormat("M/d/yyyy HH:mm", Locale.US).format(Date())))
+        rows.add(listOf("${s.inventoryReportTitle} - ${config.resolvedStoreName()}", rangeLabel, SimpleDateFormat("M/d/yyyy HH:mm", Locale.US).format(Date())))
         rows.add(emptyList())
         rows.add(listOf(s.salesProfitSummary))
         listOf(

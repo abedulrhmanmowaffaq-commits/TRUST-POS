@@ -422,14 +422,14 @@ private fun SettingsSection(
 ) {
     val s = LocalAppStrings.current
     val currentLang = remember(languageCode) { WorldLanguages.findLanguage(languageCode) }
-    var storeName by remember { mutableStateOf(config.storeName) }
+    var storeName by remember { mutableStateOf(config.resolvedStoreName()) }
     var address by remember { mutableStateOf(config.address) }
     var phone by remember { mutableStateOf(config.phone) }
     var currency by remember { mutableStateOf(config.currency) }
     var confirmReset by remember { mutableStateOf(false) }
 
     LaunchedEffect(config.storeName, config.address, config.phone, config.currency) {
-        storeName = config.storeName
+        storeName = config.resolvedStoreName()
         address = config.address
         phone = config.phone
         currency = config.currency

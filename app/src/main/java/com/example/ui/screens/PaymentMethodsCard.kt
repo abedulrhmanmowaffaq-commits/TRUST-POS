@@ -88,7 +88,8 @@ fun SubscriptionPaymentMethodsCard(
     var verifiedBrand by remember { mutableStateOf<String?>(null) }
     var isLaunchingGateway by remember { mutableStateOf(false) }
     var isVerifying by remember { mutableStateOf(false) }
-    var pendingLahzaRef by remember { mutableStateOf<String?>(null) }
+    var pendingReference by remember { mutableStateOf<String?>(null) }
+    var pendingProvider by remember { mutableStateOf(GatewayProvider.LAHZA) }
     var gatewayStatusMsg by remember { mutableStateOf<String?>(null) }
     var gatewayErrorMsg by remember { mutableStateOf<String?>(null) }
     var showGatewaySetupNotice by remember { mutableStateOf(false) }
@@ -96,11 +97,10 @@ fun SubscriptionPaymentMethodsCard(
     val planTitle = if (selectedPlan == PlanType.MONTHLY) s.planMonthly else s.planYearly
     val amountText = convertedPrice.formatCompact()
 
-    val isLahzaReady = remember(selectedPlan) { PaymentGatewayClient.isLahzaConfigured(selectedPlan) }
-    val isStripeDirectReady = remember { PaymentGatewayClient.isDirectCardGatewayConfigured() }
-    val isStripeLinkReady = remember(selectedPlan) { PaymentGatewayClient.isPaymentLinkConfigured(selectedPlan) }
-    val activeProvider = remember(selectedPlan) { PaymentGatewayClient.activeProvider(selectedPlan) }
-    val isAnyGatewayConfigured = activeProvider != GatewayProvider.NONE
+    val isLahzaConfigured = remember(selectedPlan) { PaymentGatewayClient.isLahzaConfigured(selectedPlan) }
+    val isDirectStripeConfigured = remember { PaymentGatewayClient.isDirectCardGatewayConfigured() }
+    val isStripeLinkConfigured = remember(selectedPlan) { PaymentGatewayClient.isPaymentLinkConfigured(selectedPlan) }
+    val isAnyGatewayConfigured = isLahzaConfigured || isDirectStripeConfigured || isStripeLinkConfigured
 
     val detectedBrand = remember(cardNumberDigits) {
         when {
@@ -142,14 +142,15 @@ fun SubscriptionPaymentMethodsCard(
         showGatewaySetupNotice = false
         isLaunchingGateway = true
         scope.launch {
-            when (val res = PaymentGatewayClient.createLahzaCheckoutSession(
+            when (val res = PaymentGatewayClient.createCheckoutSession(
                 plan = selectedPlan,
                 currencyCode = convertedPrice.currencyCode,
                 deviceId = deviceId
             )) {
                 is CheckoutLaunchResult.OpenUrl -> {
                     if (!res.reference.isNullOrBlank()) {
-                        pendingLahzaRef = res.reference
+                        pendingReference = res.reference
+                        pendingProvider = GatewayProvider.LAHZA
                     }
                     openExternalUrl(res.url)
                 }
@@ -160,21 +161,61 @@ fun SubscriptionPaymentMethodsCard(
         }
     }
 
-    fun launchStripeCheckout() {
+    fun launchOptionalStripeFlow() {
         gatewayErrorMsg = null
         gatewayStatusMsg = null
-        isLaunchingGateway = true
-        scope.launch {
-            when (val res = PaymentGatewayClient.createCheckoutSession(
-                plan = selectedPlan,
-                currencyCode = convertedPrice.currencyCode,
-                deviceId = deviceId
-            )) {
-                is CheckoutLaunchResult.OpenUrl -> openExternalUrl(res.url)
-                is CheckoutLaunchResult.Error -> gatewayErrorMsg = res.message
-                CheckoutLaunchResult.NotConfigured -> showGatewaySetupNotice = true
+        showGatewaySetupNotice = false
+        if (isDirectStripeConfigured) {
+            if (!isCardFormValid()) {
+                cardError = true
+                return
             }
-            isLaunchingGateway = false
+            cardError = false
+            isLaunchingGateway = true
+            scope.launch {
+                when (val res = PaymentGatewayClient.tokenizeAndChargeWithStripe(
+                    cardHolderName = cardHolderName,
+                    cardNumberDigits = cardNumberDigits,
+                    expiryDigitsMmYy = cardExpiryDigits,
+                    cvvDigits = cardCvvDigits,
+                    plan = selectedPlan,
+                    currencyCode = convertedPrice.currencyCode,
+                    deviceId = deviceId
+                )) {
+                    is StripeChargeResult.Succeeded -> {
+                        gatewayStatusMsg = s.gatewayCardChargeSuccess.replace("{id}", res.paymentIntentId)
+                        verifiedLast4 = cardNumberDigits.takeLast(4)
+                        verifiedBrand = detectedBrand
+                        cardNumberDigits = ""
+                        cardCvvDigits = ""
+                        onGatewayPaid(selectedPlan, res.paymentIntentId)
+                    }
+                    is StripeChargeResult.Requires3ds -> openExternalUrl(res.nextActionUrl)
+                    is StripeChargeResult.Error -> gatewayErrorMsg = res.message
+                    StripeChargeResult.NotConfigured -> showGatewaySetupNotice = true
+                }
+                isLaunchingGateway = false
+            }
+        } else {
+            isLaunchingGateway = true
+            scope.launch {
+                when (val res = PaymentGatewayClient.createOptionalStripeCheckoutSession(
+                    plan = selectedPlan,
+                    currencyCode = convertedPrice.currencyCode,
+                    deviceId = deviceId
+                )) {
+                    is CheckoutLaunchResult.OpenUrl -> {
+                        if (!res.reference.isNullOrBlank()) {
+                            pendingReference = res.reference
+                            pendingProvider = GatewayProvider.STRIPE
+                        }
+                        openExternalUrl(res.url)
+                    }
+                    is CheckoutLaunchResult.Error -> gatewayErrorMsg = res.message
+                    CheckoutLaunchResult.NotConfigured -> showGatewaySetupNotice = true
+                }
+                isLaunchingGateway = false
+            }
         }
     }
 
@@ -314,134 +355,6 @@ fun SubscriptionPaymentMethodsCard(
                         )
                     }
 
-                    // Primary Certified Lahza Gateway Button — ALWAYS visible
-                    Button(
-                        onClick = {
-                            when {
-                                isLahzaReady -> launchLahzaCheckout()
-                                isStripeDirectReady -> {
-                                    if (!isCardFormValid()) {
-                                        cardError = true
-                                        return@Button
-                                    }
-                                    cardError = false
-                                    gatewayErrorMsg = null
-                                    gatewayStatusMsg = null
-                                    isLaunchingGateway = true
-                                    scope.launch {
-                                        when (val res = PaymentGatewayClient.tokenizeAndChargeWithStripe(
-                                            cardHolderName = cardHolderName,
-                                            cardNumberDigits = cardNumberDigits,
-                                            expiryDigitsMmYy = cardExpiryDigits,
-                                            cvvDigits = cardCvvDigits,
-                                            plan = selectedPlan,
-                                            currencyCode = convertedPrice.currencyCode,
-                                            deviceId = deviceId
-                                        )) {
-                                            is StripeChargeResult.Succeeded -> {
-                                                gatewayStatusMsg = s.gatewayCardChargeSuccess.replace("{id}", res.paymentIntentId)
-                                                cardNumberDigits = ""
-                                                cardCvvDigits = ""
-                                                onGatewayPaid(selectedPlan, res.paymentIntentId)
-                                            }
-                                            is StripeChargeResult.Requires3ds -> openExternalUrl(res.nextActionUrl)
-                                            is StripeChargeResult.Error -> gatewayErrorMsg = res.message
-                                            StripeChargeResult.NotConfigured -> showGatewaySetupNotice = true
-                                        }
-                                        isLaunchingGateway = false
-                                    }
-                                }
-                                isStripeLinkReady -> launchStripeCheckout()
-                                else -> showGatewaySetupNotice = true
-                            }
-                        },
-                        enabled = !isLaunchingGateway && !isVerifying,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("lahza_gateway_checkout_button")
-                    ) {
-                        Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            when {
-                                isLaunchingGateway -> s.gatewayLaunching
-                                else -> s.payViaStripeBtn.replace("{amount}", amountText)
-                            }
-                        )
-                    }
-
-                    // Show Verify & Activate action once user opens a Lahza backend session
-                    val refToVerify = pendingLahzaRef
-                    if (refToVerify != null) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("lahza_verify_banner")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = s.verifyPaymentPrompt.replace("{ref}", refToVerify),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Button(
-                                    onClick = {
-                                        gatewayErrorMsg = null
-                                        gatewayStatusMsg = null
-                                        isVerifying = true
-                                        scope.launch {
-                                            when (val res = PaymentGatewayClient.verifyLahzaTransaction(refToVerify)) {
-                                                is GatewayVerifyResult.Paid -> {
-                                                    gatewayStatusMsg = s.gatewayCardChargeSuccess.replace("{id}", res.reference)
-                                                    pendingLahzaRef = null
-                                                    val paidPlan = if (res.planKey == PlanType.YEARLY.key) PlanType.YEARLY else PlanType.MONTHLY
-                                                    onGatewayPaid(paidPlan, res.reference)
-                                                }
-                                                is GatewayVerifyResult.Pending -> {
-                                                    gatewayErrorMsg = s.verifyPaymentPending.replace("{status}", res.status)
-                                                }
-                                                is GatewayVerifyResult.Error -> gatewayErrorMsg = res.message
-                                                GatewayVerifyResult.NotConfigured -> showGatewaySetupNotice = true
-                                            }
-                                            isVerifying = false
-                                        }
-                                    },
-                                    enabled = !isVerifying,
-                                    shape = RoundedCornerShape(9.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("lahza_verify_payment_button")
-                                ) {
-                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(if (isVerifying) s.gatewayLaunching else s.verifyPaymentBtn)
-                                }
-                            }
-                        }
-                    }
-
-                    if (isLahzaReady && isStripeLinkReady) {
-                        OutlinedButton(
-                            onClick = { launchStripeCheckout() },
-                            enabled = !isLaunchingGateway,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("stripe_hosted_checkout_button")
-                        ) {
-                            Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(s.payViaHostedStripeBtn.replace("{amount}", amountText))
-                        }
-                    }
-
                     OutlinedTextField(
                         value = cardHolderName,
                         onValueChange = {
@@ -544,7 +457,7 @@ fun SubscriptionPaymentMethodsCard(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("gateway_success_banner")
+                                .testTag("lahza_gateway_success_banner")
                         ) {
                             Row(
                                 modifier = Modifier.padding(10.dp),
@@ -567,7 +480,7 @@ fun SubscriptionPaymentMethodsCard(
                             color = MaterialTheme.colorScheme.errorContainer,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("gateway_error_banner")
+                                .testTag("lahza_gateway_error_banner")
                         ) {
                             Text(
                                 text = err,
@@ -609,7 +522,7 @@ fun SubscriptionPaymentMethodsCard(
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
                                 Text(
-                                    text = "LAHZA_MONTHLY_LINK · LAHZA_YEARLY_LINK · PAYMENT_BACKEND_URL",
+                                    text = "PAYMENT_BACKEND_URL · LAHZA_MONTHLY_LINK · LAHZA_YEARLY_LINK",
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -682,6 +595,107 @@ fun SubscriptionPaymentMethodsCard(
                                     Text(s.contactWhatsappBtn)
                                 }
                             }
+                        }
+                    }
+
+                    // Primary Lahza (Bank of Palestine) Gateway Button — ALWAYS visible
+                    Button(
+                        onClick = {
+                            when {
+                                isLahzaConfigured -> launchLahzaCheckout()
+                                isDirectStripeConfigured || isStripeLinkConfigured -> launchOptionalStripeFlow()
+                                else -> showGatewaySetupNotice = true
+                            }
+                        },
+                        enabled = !isLaunchingGateway && !isVerifying,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("lahza_gateway_checkout_button")
+                    ) {
+                        Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            when {
+                                isLaunchingGateway -> s.gatewayLaunching
+                                else -> s.payViaStripeBtn.replace("{amount}", amountText)
+                            }
+                        )
+                    }
+
+                    // Verify button after opening Lahza (or optional Stripe) hosted checkout
+                    val refToVerify = pendingReference
+                    if (refToVerify != null) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("lahza_verify_session_banner")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = s.verifyPaymentPrompt.replace("{ref}", refToVerify),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Button(
+                                    onClick = {
+                                        gatewayErrorMsg = null
+                                        gatewayStatusMsg = null
+                                        isVerifying = true
+                                        scope.launch {
+                                            val res = if (pendingProvider == GatewayProvider.STRIPE) {
+                                                PaymentGatewayClient.verifyStripeSession(refToVerify)
+                                            } else {
+                                                PaymentGatewayClient.verifyLahzaTransaction(refToVerify)
+                                            }
+                                            when (res) {
+                                                is GatewayVerifyResult.Paid -> {
+                                                    gatewayStatusMsg = s.gatewayCardChargeSuccess.replace("{id}", res.reference)
+                                                    pendingReference = null
+                                                    val paidPlan = if (res.planKey == PlanType.YEARLY.key) PlanType.YEARLY else PlanType.MONTHLY
+                                                    onGatewayPaid(paidPlan, res.reference)
+                                                }
+                                                is GatewayVerifyResult.Pending -> {
+                                                    gatewayErrorMsg = s.verifyPaymentPending.replace("{status}", res.status)
+                                                }
+                                                is GatewayVerifyResult.Error -> gatewayErrorMsg = res.message
+                                                GatewayVerifyResult.NotConfigured -> showGatewaySetupNotice = true
+                                            }
+                                            isVerifying = false
+                                        }
+                                    },
+                                    enabled = !isVerifying,
+                                    shape = RoundedCornerShape(9.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("lahza_verify_session_button")
+                                ) {
+                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(if (isVerifying) s.gatewayLaunching else s.verifyPaymentBtn)
+                                }
+                            }
+                        }
+                    }
+
+                    if (isDirectStripeConfigured || isStripeLinkConfigured) {
+                        OutlinedButton(
+                            onClick = { launchOptionalStripeFlow() },
+                            enabled = !isLaunchingGateway,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("stripe_optional_checkout_button")
+                        ) {
+                            Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(s.payViaHostedStripeBtn.replace("{amount}", amountText))
                         }
                     }
 

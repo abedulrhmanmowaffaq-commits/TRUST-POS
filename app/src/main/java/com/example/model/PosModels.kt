@@ -12,6 +12,7 @@ import kotlin.math.ceil
 import kotlin.math.max
 
 object PosConstants {
+    const val BRAND_NAME = "Trust Software"
     const val MAX_PRODUCTS = 10
     val SUB_PASSWORDS = setOf("A411403751", "A41103751")
     const val STOP_SUB_PASSWORD = "A411403751"
@@ -39,7 +40,7 @@ enum class ReportRange(val key: String, val label: String) {
 data class StoreConfig(
     @DocumentId val id: String = "main",
     val userId: String = "",
-    val storeName: String = "Organization Name",
+    val storeName: String = PosConstants.BRAND_NAME,
     val address: String = "",
     val phone: String = "",
     val currency: String = "$",
@@ -52,7 +53,16 @@ data class StoreConfig(
     val subNote: String = "Subscription inactive",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    fun resolvedStoreName(): String {
+        val clean = storeName.trim()
+        return if (clean.isEmpty() || clean.equals("Organization Name", ignoreCase = true) || clean == "اسم المؤسسة") {
+            PosConstants.BRAND_NAME
+        } else {
+            clean
+        }
+    }
+}
 
 @Keep
 @IgnoreExtraProperties
