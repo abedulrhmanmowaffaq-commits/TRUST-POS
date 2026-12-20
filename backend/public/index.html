@@ -1085,7 +1085,7 @@ html[dir="rtl"] .cur-item{text-align:right}
     applyDocLangDir();
     var st = getSubStatus();
     var trialEndedOrExpired = !st.active && (st.expired || (db.sub && db.sub.trialUsed));
-    if(trialEndedOrExpired && activeTab !== "sub"){
+    if(!st.active && activeTab !== "sub"){
       activeTab = "sub";
     }
     var curLangCode = getLangCode();
@@ -1111,7 +1111,7 @@ html[dir="rtl"] .cur-item{text-align:right}
       '</div>' +
     '</div>';
 
-    if(!trialEndedOrExpired){
+    if(st.active){
       html += '<div class="tabs">' + tabs.map(function(tItem){
         return '<button type="button" class="tab ' + (activeTab === tItem.id ? "active" : "") + '" data-tab="' + tItem.id + '">' + esc(tItem.label) + '</button>';
       }).join("") + '</div>';
@@ -1899,16 +1899,18 @@ html[dir="rtl"] .cur-item{text-align:right}
         verifiedCardLast4 = "";
       });
     }
+    function isOwnBackendUrl(u){
+      try {
+        var h = new URL(String(u || "").trim()).hostname.toLowerCase();
+        if(!h) return false;
+        var b = new URL(String(GATEWAY_CONFIG.checkoutApiUrl || "https://trust-pos.onrender.com").trim()).hostname.toLowerCase();
+        return h === b || h === "trust-pos.onrender.com";
+      } catch(_e) { return false; }
+    }
     function launchLahzaCheckout(btnEl){
       gatewayErrorText = "";
       gatewaySuccessText = "";
       gatewaySetupVisible = false;
-      var direct = selectedPlan === "yearly" ? GATEWAY_CONFIG.lahzaYearlyUrl : GATEWAY_CONFIG.lahzaMonthlyUrl;
-      if(isHttpsGatewayUrl(direct)){
-        var sep = direct.indexOf("?") === -1 ? "?" : "&";
-        window.open(direct + sep + "reference=" + encodeURIComponent("TPOS-" + selectedPlan.toUpperCase() + "-" + getDeviceId()), "_blank", "noopener");
-        return;
-      }
       if(isHttpsGatewayUrl(GATEWAY_CONFIG.checkoutApiUrl) && window.fetch){
         if(btnEl){ btnEl.disabled = true; btnEl.textContent = t("gatewayLaunching"); }
         fetch(resolveBackendEndpoint("/api/lahza/initialize"), {
@@ -1929,10 +1931,16 @@ html[dir="rtl"] .cur-item{text-align:right}
           gatewayErrorText = t("connectionError");
           render();
         });
-      }else{
-        gatewaySetupVisible = true;
-        render();
+        return;
       }
+      var direct = selectedPlan === "yearly" ? GATEWAY_CONFIG.lahzaYearlyUrl : GATEWAY_CONFIG.lahzaMonthlyUrl;
+      if(isHttpsGatewayUrl(direct) && !isOwnBackendUrl(direct)){
+        var sep = direct.indexOf("?") === -1 ? "?" : "&";
+        window.open(direct + sep + "reference=" + encodeURIComponent("TPOS-" + selectedPlan.toUpperCase() + "-" + getDeviceId()), "_blank", "noopener");
+        return;
+      }
+      gatewaySetupVisible = true;
+      render();
     }
     function launchHostedStripeCheckout(btnEl){
       gatewayErrorText = "";

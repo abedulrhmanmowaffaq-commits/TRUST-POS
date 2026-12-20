@@ -77,12 +77,25 @@ object PaymentGatewayClient {
 
     fun isBackendConfigured(): Boolean = isValidHttpsUrl(effectiveBackendUrl())
 
-    fun isLahzaLinkConfigured(plan: PlanType): Boolean = isValidHttpsUrl(lahzaLinkForPlan(plan))
+    private fun isOwnBackendUrl(raw: String): Boolean {
+        val candidateHost = runCatching { Uri.parse(raw.trim()).host?.lowercase() }.getOrNull().orEmpty()
+        if (candidateHost.isEmpty()) return false
+        val backendHost = runCatching { Uri.parse(effectiveBackendUrl()).host?.lowercase() }.getOrNull().orEmpty()
+        return candidateHost == backendHost || candidateHost == "trust-pos.onrender.com"
+    }
+
+    fun isLahzaLinkConfigured(plan: PlanType): Boolean {
+        val link = lahzaLinkForPlan(plan)
+        return isValidHttpsUrl(link) && !isOwnBackendUrl(link)
+    }
 
     fun isLahzaConfigured(plan: PlanType): Boolean =
         isBackendConfigured() || isLahzaLinkConfigured(plan)
 
-    fun isPaymentLinkConfigured(plan: PlanType): Boolean = isValidHttpsUrl(stripeLinkForPlan(plan))
+    fun isPaymentLinkConfigured(plan: PlanType): Boolean {
+        val link = stripeLinkForPlan(plan)
+        return isValidHttpsUrl(link) && !isOwnBackendUrl(link)
+    }
 
     fun isDirectCardGatewayConfigured(): Boolean = isValidPublishableKey() && isBackendConfigured()
 
@@ -124,15 +137,6 @@ object PaymentGatewayClient {
         deviceId: String,
         email: String = ""
     ): CheckoutLaunchResult {
-        val directLahzaLink = lahzaLinkForPlan(plan)
-        if (isValidHttpsUrl(directLahzaLink)) {
-            val ref = "TPOS-${plan.key.uppercase()}-$deviceId"
-            val uri = Uri.parse(directLahzaLink).buildUpon()
-                .appendQueryParameter("reference", ref)
-                .build()
-            return CheckoutLaunchResult.OpenUrl(uri.toString(), null)
-        }
-
         if (isBackendConfigured()) {
             val endpoint = resolveBackendEndpoint("/api/lahza/initialize")
             return withContext(Dispatchers.IO) {
@@ -167,6 +171,15 @@ object PaymentGatewayClient {
                     CheckoutLaunchResult.Error(ex.message ?: "Lahza gateway connection failed")
                 }
             }
+        }
+
+        val directLahzaLink = lahzaLinkForPlan(plan)
+        if (isValidHttpsUrl(directLahzaLink) && !isOwnBackendUrl(directLahzaLink)) {
+            val ref = "TPOS-${plan.key.uppercase()}-$deviceId"
+            val uri = Uri.parse(directLahzaLink).buildUpon()
+                .appendQueryParameter("reference", ref)
+                .build()
+            return CheckoutLaunchResult.OpenUrl(uri.toString(), null)
         }
 
         return createOptionalStripeCheckoutSession(plan, currencyCode, deviceId)

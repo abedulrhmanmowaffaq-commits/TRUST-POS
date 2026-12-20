@@ -299,10 +299,9 @@ private fun TrustPosShell(
 
     val loadedData = (uiState as? UiState.Success<PosDashboardData>)?.data
     val loadedSubStatus = loadedData?.let { PosCalculators.getSubscriptionStatus(it.config, nowMs) }
-    val isLockedAfterTrial = loadedData != null && loadedSubStatus != null &&
-        !loadedSubStatus.active && (loadedSubStatus.expired || loadedData.config.trialUsed)
+    val isSubInactive = loadedData != null && loadedSubStatus != null && !loadedSubStatus.active
 
-    BackHandler(enabled = !isLockedAfterTrial && draft.activeDestination != MainDestination.POS) {
+    BackHandler(enabled = !isSubInactive && draft.activeDestination != MainDestination.POS) {
         viewModel.selectDestination(MainDestination.POS)
     }
 
@@ -320,7 +319,7 @@ private fun TrustPosShell(
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
-                if (!useRail && !isLockedAfterTrial) {
+                if (!useRail && !isSubInactive) {
                     NavigationBar(windowInsets = WindowInsets.navigationBars) {
                         navItems.forEach { item ->
                             val selected = draft.activeDestination == item.dest
@@ -347,7 +346,7 @@ private fun TrustPosShell(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useRail && !isLockedAfterTrial) {
+                if (useRail && !isSubInactive) {
                     NavigationRail(
                         modifier = Modifier.fillMaxHeight()
                     ) {
@@ -404,8 +403,8 @@ private fun TrustPosShell(
                             val trialEndedOrExpired = !subStatus.active && (subStatus.expired || data.config.trialUsed)
                             val scrollState = rememberScrollState()
 
-                            LaunchedEffect(trialEndedOrExpired) {
-                                if (trialEndedOrExpired &&
+                            LaunchedEffect(subStatus.active) {
+                                if (!subStatus.active &&
                                     (draft.activeDestination != MainDestination.MANAGE || draft.activeManageSection != ManageSection.SUBSCRIPTION)
                                 ) {
                                     viewModel.openSubscription()
@@ -442,32 +441,25 @@ private fun TrustPosShell(
                                     draft.activeManageSection == ManageSection.SUBSCRIPTION
 
                                 if (!subStatus.active && !isSubscriptionScreen) {
-                                    if (trialEndedOrExpired) {
-                                        SubscriptionSection(
-                                            config = data.config,
-                                            subStatus = subStatus,
-                                            deviceId = viewModel.deviceId,
-                                            paymentCurrencyCode = draft.paymentCurrencyCode,
-                                            onSelectPaymentCurrency = viewModel::selectPaymentCurrency,
-                                            onOpenPaymentCurrencyPicker = { showPaymentCurrencyPicker = true },
-                                            onStartTrial = { viewModel.startTrial(data.config) },
-                                            onActivateSub = { plan, pw -> viewModel.activateSubscription(data.config, plan, pw) },
-                                            onGatewayPaid = { plan, txId ->
-                                                viewModel.activateFromVerifiedGateway(
-                                                    config = data.config,
-                                                    plan = plan,
-                                                    paymentCurrencyCode = draft.paymentCurrencyCode,
-                                                    transactionId = txId
-                                                )
-                                            },
-                                            onStopSub = { pw, onDone -> viewModel.stopSubscription(data.config, pw, onDone) }
-                                        )
-                                    } else {
-                                        SubscriptionLockedCard(
-                                            expired = subStatus.expired,
-                                            onGoToSubscription = { viewModel.openSubscription() }
-                                        )
-                                    }
+                                    SubscriptionSection(
+                                        config = data.config,
+                                        subStatus = subStatus,
+                                        deviceId = viewModel.deviceId,
+                                        paymentCurrencyCode = draft.paymentCurrencyCode,
+                                        onSelectPaymentCurrency = viewModel::selectPaymentCurrency,
+                                        onOpenPaymentCurrencyPicker = { showPaymentCurrencyPicker = true },
+                                        onStartTrial = { viewModel.startTrial(data.config) },
+                                        onActivateSub = { plan, pw -> viewModel.activateSubscription(data.config, plan, pw) },
+                                        onGatewayPaid = { plan, txId ->
+                                            viewModel.activateFromVerifiedGateway(
+                                                config = data.config,
+                                                plan = plan,
+                                                paymentCurrencyCode = draft.paymentCurrencyCode,
+                                                transactionId = txId
+                                            )
+                                        },
+                                        onStopSub = { pw, onDone -> viewModel.stopSubscription(data.config, pw, onDone) }
+                                    )
                                 } else {
                                     when (draft.activeDestination) {
                                         MainDestination.POS -> PosScreen(

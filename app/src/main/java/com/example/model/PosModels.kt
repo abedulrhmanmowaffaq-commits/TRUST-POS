@@ -284,8 +284,15 @@ object PosCalculators {
                 )
             }
             days
+        } else if (config.subDays > 0L) {
+            config.subDays
         } else {
-            max(0L, if (config.subDays > 0L) config.subDays else 30L)
+            return SubscriptionStatus(
+                active = false,
+                days = 0L,
+                label = "Subscription Inactive",
+                reason = "Subscription is currently inactive"
+            )
         }
         val pn = planLabel(config.subPlan)
         val suffix = if (pn.isNotBlank()) " · $pn" else ""
