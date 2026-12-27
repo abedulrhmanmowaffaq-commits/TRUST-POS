@@ -117,7 +117,6 @@ fun ManageScreen(
     onResetSales: () -> Unit,
     onStartTrial: () -> Unit,
     onActivateSub: (PlanType, String) -> Unit,
-    onGatewayPaid: (PlanType, String) -> Unit,
     onStopSub: (String, () -> Unit) -> Unit
 ) {
     val s = LocalAppStrings.current
@@ -159,7 +158,6 @@ fun ManageScreen(
                     onOpenPaymentCurrencyPicker = onOpenPaymentCurrencyPicker,
                     onStartTrial = onStartTrial,
                     onActivateSub = onActivateSub,
-                    onGatewayPaid = onGatewayPaid,
                     onStopSub = onStopSub
                 )
             } else {
@@ -204,7 +202,6 @@ fun ManageScreen(
                     onOpenPaymentCurrencyPicker = onOpenPaymentCurrencyPicker,
                     onStartTrial = onStartTrial,
                     onActivateSub = onActivateSub,
-                    onGatewayPaid = onGatewayPaid,
                     onStopSub = onStopSub
                 )
             }
@@ -652,7 +649,6 @@ fun SubscriptionSection(
     onOpenPaymentCurrencyPicker: () -> Unit,
     onStartTrial: () -> Unit,
     onActivateSub: (PlanType, String) -> Unit,
-    onGatewayPaid: (PlanType, String) -> Unit,
     onStopSub: (String, () -> Unit) -> Unit
 ) {
     val s = LocalAppStrings.current
@@ -924,8 +920,7 @@ fun SubscriptionSection(
         SubscriptionPaymentMethodsCard(
             selectedPlan = selectedPlan,
             convertedPrice = selectedConverted,
-            deviceId = deviceId,
-            onGatewayPaid = onGatewayPaid
+            deviceId = deviceId
         )
 
         OutlinedTextField(

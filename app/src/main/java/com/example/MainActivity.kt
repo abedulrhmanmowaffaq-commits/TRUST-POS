@@ -403,6 +403,12 @@ private fun TrustPosShell(
                             val trialEndedOrExpired = !subStatus.active && (subStatus.expired || data.config.trialUsed)
                             val scrollState = rememberScrollState()
 
+                            LaunchedEffect(data.config.subActive, data.config.subExpiresAt, subStatus.expired) {
+                                if (data.config.subActive && subStatus.expired) {
+                                    viewModel.expireSubscriptionPermanently(data.config)
+                                }
+                            }
+
                             LaunchedEffect(subStatus.active) {
                                 if (!subStatus.active &&
                                     (draft.activeDestination != MainDestination.MANAGE || draft.activeManageSection != ManageSection.SUBSCRIPTION)
@@ -450,14 +456,6 @@ private fun TrustPosShell(
                                         onOpenPaymentCurrencyPicker = { showPaymentCurrencyPicker = true },
                                         onStartTrial = { viewModel.startTrial(data.config) },
                                         onActivateSub = { plan, pw -> viewModel.activateSubscription(data.config, plan, pw) },
-                                        onGatewayPaid = { plan, txId ->
-                                            viewModel.activateFromVerifiedGateway(
-                                                config = data.config,
-                                                plan = plan,
-                                                paymentCurrencyCode = draft.paymentCurrencyCode,
-                                                transactionId = txId
-                                            )
-                                        },
                                         onStopSub = { pw, onDone -> viewModel.stopSubscription(data.config, pw, onDone) }
                                     )
                                 } else {
@@ -609,14 +607,6 @@ private fun TrustPosShell(
                                             onResetSales = { viewModel.resetSales(data.invoices) },
                                             onStartTrial = { viewModel.startTrial(data.config) },
                                             onActivateSub = { plan, pw -> viewModel.activateSubscription(data.config, plan, pw) },
-                                            onGatewayPaid = { plan, txId ->
-                                                viewModel.activateFromVerifiedGateway(
-                                                    config = data.config,
-                                                    plan = plan,
-                                                    paymentCurrencyCode = draft.paymentCurrencyCode,
-                                                    transactionId = txId
-                                                )
-                                            },
                                             onStopSub = { pw, onDone -> viewModel.stopSubscription(data.config, pw, onDone) }
                                         )
                                     }

@@ -80,8 +80,7 @@ enum class FlashKey {
     JSON_BACKUP_SAVED,
     CSV_SAVED,
     INVENTORY_PDF_GENERATED,
-    PDF_BACKUP_GENERATED,
-    GATEWAY_CARD_ACTIVATED
+    PDF_BACKUP_GENERATED
 }
 
 data class FlashBanner(
@@ -129,7 +128,6 @@ data class FlashBanner(
         FlashKey.CSV_SAVED -> s.msgCsvSaved
         FlashKey.INVENTORY_PDF_GENERATED -> s.msgInventoryPdfGenerated
         FlashKey.PDF_BACKUP_GENERATED -> s.msgPdfBackupGenerated
-        FlashKey.GATEWAY_CARD_ACTIVATED -> s.gatewayCardChargeSuccess.replace("{id}", arg1)
         null -> text
     }
 }
@@ -164,6 +162,8 @@ class PosViewModel(
 
     private val _draft = MutableStateFlow(PosDraftState())
     val draft: StateFlow<PosDraftState> = _draft.asStateFlow()
+
+    private var lastExpiredHandledKey: String? = null
 
     val dashboardState: StateFlow<UiState<PosDashboardData>> = combine(
         repository.observeStoreConfig(currentUserId),
@@ -557,13 +557,14 @@ class PosViewModel(
             val expiresAt = System.currentTimeMillis() + plan.days * 86_400_000L
             repository.updateSubscription(
                 userId = currentUserId,
-                trialUsed = config.trialUsed,
+                trialUsed = true,
                 active = true,
                 days = plan.days,
                 expiresAt = expiresAt,
                 plan = plan.key,
                 note = "Subscription activated (${plan.label} · ${converted.formatPrimary()})"
             ).onSuccess {
+                lastExpiredHandledKey = null
                 showFlashKey(FlashKey.SUB_ACTIVATED, arg1 = plan.key)
             }.onFailure {
                 showFlash(it.message ?: "Failed to activate subscription.", isError = true)
@@ -571,28 +572,22 @@ class PosViewModel(
         }
     }
 
-    fun activateFromVerifiedGateway(
-        config: StoreConfig,
-        plan: PlanType,
-        paymentCurrencyCode: String = _draft.value.paymentCurrencyCode,
-        transactionId: String,
-        gatewayName: String = "Lahza"
-    ) {
-        val converted = WorldCurrencies.convertFromUsd(plan.priceUsd, paymentCurrencyCode)
+    fun expireSubscriptionPermanently(config: StoreConfig) {
+        if (!config.subActive || config.subExpiresAt <= 0L) return
+        val key = "${config.subExpiresAt}_${config.subPlan}"
+        if (lastExpiredHandledKey == key) return
+        lastExpiredHandledKey = key
         viewModelScope.launch {
-            val expiresAt = System.currentTimeMillis() + plan.days * 86_400_000L
             repository.updateSubscription(
                 userId = currentUserId,
-                trialUsed = config.trialUsed,
-                active = true,
-                days = plan.days,
-                expiresAt = expiresAt,
-                plan = plan.key,
-                note = "$gatewayName Verified (${plan.label} · ${converted.formatPrimary()} · $transactionId)"
-            ).onSuccess {
-                showFlashKey(FlashKey.GATEWAY_CARD_ACTIVATED, arg1 = transactionId)
-            }.onFailure {
-                showFlash(it.message ?: "Payment captured ($transactionId), failed to save subscription.", isError = true)
+                trialUsed = true,
+                active = false,
+                days = 0L,
+                expiresAt = 0L,
+                plan = "",
+                note = "Subscription expired"
+            ).onFailure {
+                lastExpiredHandledKey = null
             }
         }
     }

@@ -19,6 +19,12 @@ object PosConstants {
     const val DEV_CONTACT = "+970 595108052"
     const val DEV_WHATSAPP_URL = "https://wa.me/970595108052"
     const val TRIAL_DAYS = 7L
+
+    // Fill with your real iBURAQ details (never hardcode fake IBAN/Alias values).
+    const val IBURAQ_ALIAS = ""
+    const val IBURAQ_IBAN = ""
+    const val IBURAQ_BANK_NAME = ""
+    const val IBURAQ_ACCOUNT_HOLDER = BRAND_NAME
 }
 
 enum class PlanType(val key: String, val label: String, val days: Long, val priceUsd: Double) {
@@ -264,17 +270,18 @@ object PosCalculators {
 
     fun getSubscriptionStatus(config: StoreConfig, nowMs: Long = System.currentTimeMillis()): SubscriptionStatus {
         if (!config.subActive) {
+            val wasExpired = config.subNote.contains("expired", ignoreCase = true)
             return SubscriptionStatus(
                 active = false,
                 days = 0L,
-                label = "Subscription Inactive",
-                reason = "Subscription is currently inactive"
+                label = if (wasExpired) "Subscription Expired" else "Subscription Inactive",
+                reason = if (wasExpired) "Subscription period has ended" else "Subscription is currently inactive",
+                expired = wasExpired
             )
         }
         val remainingDays: Long = if (config.subExpiresAt > 0L) {
             val diff = config.subExpiresAt - nowMs
-            val days = ceil(diff.toDouble() / 86_400_000.0).toLong()
-            if (days <= 0L) {
+            if (diff <= 0L) {
                 return SubscriptionStatus(
                     active = false,
                     days = 0L,
@@ -283,7 +290,7 @@ object PosCalculators {
                     expired = true
                 )
             }
-            days
+            ceil(diff.toDouble() / 86_400_000.0).toLong().coerceAtLeast(1L)
         } else if (config.subDays > 0L) {
             config.subDays
         } else {
