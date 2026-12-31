@@ -24,50 +24,35 @@ import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import com.example.R
-import com.example.auth.attemptAutoSignIn
-import com.example.auth.onGoogleSignInClicked
 import com.example.model.LocalAppStrings
 import com.example.model.PosConstants
 import com.example.model.WorldLanguages
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.StatusPill
-import com.example.util.isDeviceOnline
-import com.example.util.observeNetworkOnline
 import java.util.Locale
 
 @Composable
@@ -79,25 +64,7 @@ fun AuthScreen(
 ) {
     val s = LocalAppStrings.current
     val langInfo = remember(languageCode) { WorldLanguages.findLanguage(languageCode) }
-    val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-    val isOnline by remember(context) { observeNetworkOnline(context) }
-        .collectAsStateWithLifecycle(initialValue = isDeviceOnline(context))
-
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = { /* Interactive fallback stays visible */ },
-            scope = scope
-        )
-    }
 
     Box(
         modifier = Modifier
@@ -184,86 +151,14 @@ fun AuthScreen(
                     )
                     FeatureRow(
                         icon = Icons.Filled.Lock,
-                        title = s.featureCloudTitle,
-                        subtitle = s.featureCloudDesc
+                        title = "Stored on Your Device",
+                        subtitle = "No account or internet required. All records stay privately on your device."
                     )
-
-                    if (!isOnline) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("auth_offline_banner")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.CloudOff,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = if (languageCode.startsWith("ar")) {
-                                        "لا يوجد اتصال بالإنترنت — يتطلب تسجيل الدخول الأول اتصالاً بالإنترنت، وبعدها يعمل التطبيق بدون إنترنت."
-                                    } else {
-                                        "No internet connection — first-time sign-in requires internet, then the app works offline."
-                                    },
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                        }
-                    }
-
-                    if (errorMsg != null) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = errorMsg.orEmpty(),
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(12.dp)
-                            )
-                        }
-                    }
 
                     Spacer(modifier = Modifier.height(4.dp))
 
                     Button(
-                        onClick = {
-                            errorMsg = null
-                            isLoading = true
-                            onGoogleSignInClicked(
-                                context = context,
-                                credentialManager = credentialManager,
-                                onAuthSuccess = {
-                                    isLoading = false
-                                    onAuthSuccess()
-                                },
-                                onAuthError = { msg ->
-                                    isLoading = false
-                                    errorMsg = msg
-                                },
-                                scope = scope,
-                                onAuthCancelled = {
-                                    isLoading = false
-                                    errorMsg = if (languageCode.startsWith("ar")) {
-                                        "لم يكتمل تسجيل الدخول عبر Google. يمكنك المحاولة مجدداً أو الدخول مباشرة بالوضع المحلي بالأسفل."
-                                    } else {
-                                        "Google Sign-In did not complete. Retry or continue directly in Local Mode below."
-                                    }
-                                }
-                            )
-                        },
-                        enabled = !isLoading,
+                        onClick = onContinueLocal,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -272,52 +167,23 @@ fun AuthScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
-                            .testTag("google_sign_in_button")
-                    ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(22.dp),
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(s.signingIn, style = MaterialTheme.typography.labelLarge)
-                        } else {
-                            Text(s.signInWithGoogle, style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = onContinueLocal,
-                        enabled = !isLoading,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("continue_local_button")
+                            .testTag("start_business_button")
                     ) {
                         Text(
-                            text = if (languageCode.startsWith("ar")) {
-                                "الدخول بدون تسجيل (الوضع المحلي)"
-                            } else {
-                                "Continue Without Sign-In (Local)"
-                            },
+                            text = "Start your business",
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
 
                     Text(
-                        text = if (languageCode.startsWith("ar")) {
-                            "في الوضع المحلي تُحفَظ بياناتك على هذا الجهاز فقط بدون حساب أو إنترنت. للمزامنة السحابية استخدم Google."
-                        } else {
-                            "Local Mode stores your data on this device only with no account or internet required. Use Google for cloud sync."
-                        },
+                        text = "Note: All data is stored locally on your device.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("local_storage_note")
                     )
                 }
             }

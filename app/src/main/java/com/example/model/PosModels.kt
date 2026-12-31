@@ -58,6 +58,8 @@ data class StoreConfig(
     val subExpiresAt: Long = 0L,
     val subPlan: String = "",
     val subNote: String = "Subscription inactive",
+    val ownerName: String = "",
+    val birthDate: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

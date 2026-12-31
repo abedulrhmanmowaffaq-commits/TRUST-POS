@@ -459,6 +459,34 @@ private fun SettingsSection(
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         LedgerCard(title = s.settings, icon = Icons.Filled.Settings) {
+            if (config.ownerName.isNotBlank() || config.birthDate.isNotBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (config.ownerName.isNotBlank()) {
+                            Text(
+                                text = "${s.createAccountFullName}: ${config.ownerName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                        if (config.birthDate.isNotBlank()) {
+                            Text(
+                                text = "${s.createAccountDob}: ${config.birthDate}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                }
+            }
             OutlinedTextField(
                 value = storeName,
                 onValueChange = { storeName = it },

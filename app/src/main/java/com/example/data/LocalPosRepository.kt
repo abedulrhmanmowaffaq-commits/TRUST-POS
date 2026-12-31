@@ -84,6 +84,32 @@ class LocalPosRepository(context: Context) : PosDataSource {
         }
     }
 
+    fun saveBusinessProfile(
+        ownerName: String,
+        businessName: String,
+        phone: String,
+        city: String,
+        birthDate: String
+    ) {
+        val cleanOwner = ownerName.trim().take(100)
+        val cleanBusiness = businessName.trim().take(80)
+        val cleanPhone = phone.trim().take(40)
+        val cleanCity = city.trim().take(160)
+        val cleanDob = birthDate.trim().take(32)
+        val current = state.value
+        val updated = current.copy(
+            config = current.config.copy(
+                storeName = cleanBusiness,
+                address = cleanCity,
+                phone = cleanPhone,
+                ownerName = cleanOwner,
+                birthDate = cleanDob
+            )
+        )
+        state.value = updated
+        saveToDisk(updated)
+    }
+
     override suspend fun updateSubscription(
         userId: String,
         trialUsed: Boolean,
@@ -501,7 +527,9 @@ class LocalPosRepository(context: Context) : PosDataSource {
                     subDays = c.optLong("subDays", 0L),
                     subExpiresAt = c.optLong("subExpiresAt", 0L),
                     subPlan = c.optString("subPlan", ""),
-                    subNote = c.optString("subNote", "Subscription inactive")
+                    subNote = c.optString("subNote", "Subscription inactive"),
+                    ownerName = c.optString("ownerName", ""),
+                    birthDate = c.optString("birthDate", "")
                 )
             } else {
                 StoreConfig(id = "main", userId = LOCAL_USER_ID)
@@ -612,6 +640,8 @@ class LocalPosRepository(context: Context) : PosDataSource {
                 put("subExpiresAt", s.config.subExpiresAt)
                 put("subPlan", s.config.subPlan)
                 put("subNote", s.config.subNote)
+                put("ownerName", s.config.ownerName)
+                put("birthDate", s.config.birthDate)
             })
             put("products", JSONArray().apply {
                 s.products.forEach { p ->

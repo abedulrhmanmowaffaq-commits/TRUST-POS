@@ -42,7 +42,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
@@ -90,6 +89,7 @@ import com.example.ui.components.LedgerCard
 import com.example.ui.components.PosTopHeader
 import com.example.ui.components.SubscriptionLockedCard
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.CreateAccountScreen
 import com.example.ui.screens.InventoryScreen
 import com.example.ui.screens.InvoicesScreen
 import com.example.ui.screens.ManageScreen
@@ -137,6 +137,8 @@ fun AppContent() {
     val user = currentUser
 
     var localModeEnabled by remember { mutableStateOf(getSavedLocalMode(rootContext)) }
+    var localProfileCreated by remember { mutableStateOf(getSavedLocalProfileCreated(rootContext)) }
+    var showCreateAccount by remember { mutableStateOf(false) }
     var languageCode by remember { mutableStateOf(getSavedLanguageCode(rootContext)) }
     var showLanguagePicker by remember { mutableStateOf(false) }
     val strings = remember(languageCode) { AppTranslations.forCode(rootContext, languageCode) }
@@ -145,6 +147,7 @@ fun AppContent() {
     LaunchedEffect(user?.uid) {
         if (user != null && localModeEnabled) {
             localModeEnabled = false
+            showCreateAccount = false
             saveLocalMode(rootContext, false)
         }
     }
@@ -154,14 +157,38 @@ fun AppContent() {
         LocalLanguageCode provides languageCode,
         LocalLayoutDirection provides layoutDirection
     ) {
-        if (user == null && !localModeEnabled) {
+        if (user == null && !localModeEnabled && showCreateAccount) {
+            CreateAccountScreen(
+                languageCode = languageCode,
+                onOpenLanguagePicker = { showLanguagePicker = true },
+                onBack = { showCreateAccount = false },
+                onCreateAccount = { ownerName, businessName, phone, city, birthDate ->
+                    LocalPosRepository(rootContext).saveBusinessProfile(
+                        ownerName = ownerName,
+                        businessName = businessName,
+                        phone = phone,
+                        city = city,
+                        birthDate = birthDate
+                    )
+                    saveLocalProfileCreated(rootContext, true)
+                    saveLocalMode(rootContext, true)
+                    localProfileCreated = true
+                    showCreateAccount = false
+                    localModeEnabled = true
+                }
+            )
+        } else if (user == null && (!localModeEnabled || !localProfileCreated)) {
             AuthScreen(
                 languageCode = languageCode,
                 onOpenLanguagePicker = { showLanguagePicker = true },
                 onAuthSuccess = { /* AuthStateListener updates currentUser reactively */ },
                 onContinueLocal = {
-                    localModeEnabled = true
-                    saveLocalMode(rootContext, true)
+                    if (localProfileCreated) {
+                        localModeEnabled = true
+                        saveLocalMode(rootContext, true)
+                    } else {
+                        showCreateAccount = true
+                    }
                 }
             )
         } else if (user == null) {
@@ -270,6 +297,16 @@ private fun getSavedLocalMode(context: Context): Boolean {
 private fun saveLocalMode(context: Context, enabled: Boolean) {
     val prefs = context.getSharedPreferences("trust_pos_prefs", Context.MODE_PRIVATE)
     prefs.edit().putBoolean("local_mode_enabled", enabled).apply()
+}
+
+private fun getSavedLocalProfileCreated(context: Context): Boolean {
+    val prefs = context.getSharedPreferences("trust_pos_prefs", Context.MODE_PRIVATE)
+    return prefs.getBoolean("local_profile_created", false)
+}
+
+private fun saveLocalProfileCreated(context: Context, created: Boolean) {
+    val prefs = context.getSharedPreferences("trust_pos_prefs", Context.MODE_PRIVATE)
+    prefs.edit().putBoolean("local_profile_created", created).apply()
 }
 
 private fun localizedDestLabel(dest: MainDestination, s: AppStrings): String = when (dest) {
@@ -533,7 +570,7 @@ private fun TrustPosShell(
                                             .testTag("local_mode_banner")
                                     ) {
                                         Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
@@ -543,24 +580,11 @@ private fun TrustPosShell(
                                                 tint = MaterialTheme.colorScheme.onSecondaryContainer
                                             )
                                             Text(
-                                                text = if (languageCode.startsWith("ar")) {
-                                                    "الوضع المحلي (بدون حساب) — البيانات محفوظة على هذا الجهاز فقط."
-                                                } else {
-                                                    "Local Mode (No Account) — data is saved on this device only."
-                                                },
+                                                text = "All data is stored locally on your device.",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                                 modifier = Modifier.weight(1f)
                                             )
-                                            TextButton(
-                                                onClick = onExitLocalMode,
-                                                modifier = Modifier.testTag("switch_to_google_button")
-                                            ) {
-                                                Text(
-                                                    text = if (languageCode.startsWith("ar")) "دخول Google" else "Google",
-                                                    style = MaterialTheme.typography.labelMedium
-                                                )
-                                            }
                                         }
                                     }
                                 } else if (!isOnline) {

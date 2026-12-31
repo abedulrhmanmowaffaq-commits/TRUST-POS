@@ -123,6 +123,21 @@ class AppStrings private constructor(private val values: Map<String, String>) {
     val signInWithGoogle: String = g("signInWithGoogle")
     val signingIn: String = g("signingIn")
 
+    // Create Account Screen
+    val createAccountTitle: String = g("createAccountTitle")
+    val createAccountSubtitle: String = g("createAccountSubtitle")
+    val createAccountFullName: String = g("createAccountFullName")
+    val createAccountCity: String = g("createAccountCity")
+    val createAccountDob: String = g("createAccountDob")
+    val createAccountDobSelect: String = g("createAccountDobSelect")
+    val createAccountSubmit: String = g("createAccountSubmit")
+    val createAccountLocalNote: String = g("createAccountLocalNote")
+    val createAccountNameRequired: String = g("createAccountNameRequired")
+    val createAccountPhoneRequired: String = g("createAccountPhoneRequired")
+    val createAccountCityRequired: String = g("createAccountCityRequired")
+    val createAccountDobRequired: String = g("createAccountDobRequired")
+    val backWord: String = g("backWord")
+
     // Top Header & Subscription Status
     val headerFallbackSubtitle: String = g("headerFallbackSubtitle")
     val signOut: String = g("signOut")
@@ -404,6 +419,20 @@ class AppStrings private constructor(private val values: Map<String, String>) {
             put("featureCloudDesc", "Sign in with Google to keep your business records backed up safely.")
             put("signInWithGoogle", "Sign in with Google")
             put("signingIn", "Signing in...")
+
+            put("createAccountTitle", "Create Business Account")
+            put("createAccountSubtitle", "Enter your details to set up your store workspace.")
+            put("createAccountFullName", "Full Name")
+            put("createAccountCity", "City")
+            put("createAccountDob", "Date of Birth")
+            put("createAccountDobSelect", "Select date of birth")
+            put("createAccountSubmit", "Create Account & Start")
+            put("createAccountLocalNote", "All data is stored locally on your device.")
+            put("createAccountNameRequired", "Full name is required.")
+            put("createAccountPhoneRequired", "Phone number is required.")
+            put("createAccountCityRequired", "City is required.")
+            put("createAccountDobRequired", "Date of birth is required.")
+            put("backWord", "Back")
 
             put("headerFallbackSubtitle", "Integrated P.O.S · Trust Software")
             put("signOut", "Sign out")
