@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "628952367110",
+    "project_id": "trupos-f9abc",
+    "storage_bucket": "trupos-f9abc.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:628952367110:android:66c553201f3417ff55c387",
+        "android_client_info": {
+          "package_name": "com.aistudio.trustpos.vqmkzx"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBDalk9XNGiKDG7r-1Ixgk13KiMonmXmMo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
