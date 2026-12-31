@@ -194,6 +194,13 @@ fun AuthScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            Text(
+                text = "v${com.example.BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("auth_version_label")
+            )
+
             TextButton(
                 onClick = { uriHandler.openUri(PosConstants.PRIVACY_POLICY_URL) },
                 modifier = Modifier.testTag("auth_privacy_policy_link")

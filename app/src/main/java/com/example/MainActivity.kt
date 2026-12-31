@@ -56,7 +56,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,7 +65,6 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -75,10 +73,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.auth.authStateFlow
-import com.example.auth.signOut
 import com.example.data.LocalPosRepository
-import com.example.data.PosRepository
 import com.example.model.AppStrings
 import com.example.model.AppTranslations
 import com.example.model.LocalAppStrings
@@ -91,7 +86,6 @@ import com.example.ui.components.FlashMessageBanner
 import com.example.ui.components.LanguagePickerDialog
 import com.example.ui.components.LedgerCard
 import com.example.ui.components.PosTopHeader
-import com.example.ui.components.SubscriptionLockedCard
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CreateAccountScreen
 import com.example.ui.screens.InventoryScreen
@@ -105,19 +99,12 @@ import com.example.ui.screens.SubscriptionSection
 import com.example.ui.theme.TrustPosTheme
 import com.example.util.PdfAndExportHelper
 import com.example.util.PinSecurity
-import com.example.util.isDeviceOnline
-import com.example.util.observeNetworkOnline
 import com.example.viewmodel.FlashKey
 import com.example.viewmodel.MainDestination
 import com.example.viewmodel.ManageSection
 import com.example.viewmodel.PosDashboardData
 import com.example.viewmodel.PosViewModel
 import com.example.viewmodel.UiState
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.firestoreSettings
-import com.google.firebase.firestore.persistentCacheSettings
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -139,9 +126,6 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AppContent() {
     val rootContext = LocalContext.current
-    val auth = Firebase.auth
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
-    val user = currentUser
 
     var localModeEnabled by remember { mutableStateOf(getSavedLocalMode(rootContext)) }
     var localProfileCreated by remember { mutableStateOf(getSavedLocalProfileCreated(rootContext)) }
@@ -154,11 +138,11 @@ fun AppContent() {
     val layoutDirection = if (WorldLanguages.isRtl(languageCode)) LayoutDirection.Rtl else LayoutDirection.Ltr
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    DisposableEffect(lifecycleOwner, user?.uid, localModeEnabled, localProfileCreated, hasPin) {
+    DisposableEffect(lifecycleOwner, localModeEnabled, localProfileCreated, hasPin) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 val suppressed = PinSecurity.consumeSuppressAutoLock()
-                if (!suppressed && user == null && localModeEnabled && localProfileCreated && (hasPin || PinSecurity.hasPin(rootContext))) {
+                if (!suppressed && localModeEnabled && localProfileCreated && (hasPin || PinSecurity.hasPin(rootContext))) {
                     hasPin = PinSecurity.hasPin(rootContext)
                     isPinUnlocked = false
                 }
@@ -168,20 +152,12 @@ fun AppContent() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(user?.uid) {
-        if (user != null && localModeEnabled) {
-            localModeEnabled = false
-            showCreateAccount = false
-            saveLocalMode(rootContext, false)
-        }
-    }
-
     CompositionLocalProvider(
         LocalAppStrings provides strings,
         LocalLanguageCode provides languageCode,
         LocalLayoutDirection provides layoutDirection
     ) {
-        if (user == null && !localModeEnabled && showCreateAccount) {
+        if (!localModeEnabled && showCreateAccount) {
             CreateAccountScreen(
                 languageCode = languageCode,
                 onOpenLanguagePicker = { showLanguagePicker = true },
@@ -204,11 +180,11 @@ fun AppContent() {
                     localModeEnabled = true
                 }
             )
-        } else if (user == null && (!localModeEnabled || !localProfileCreated)) {
+        } else if (!localModeEnabled || !localProfileCreated) {
             AuthScreen(
                 languageCode = languageCode,
                 onOpenLanguagePicker = { showLanguagePicker = true },
-                onAuthSuccess = { /* AuthStateListener updates currentUser reactively */ },
+                onAuthSuccess = {},
                 onContinueLocal = {
                     if (localProfileCreated) {
                         localModeEnabled = true
@@ -220,7 +196,7 @@ fun AppContent() {
                     }
                 }
             )
-        } else if (user == null && !hasPin) {
+        } else if (!hasPin) {
             val savedBusinessName = remember(localModeEnabled, localProfileCreated) {
                 LocalPosRepository.readSavedBusinessName(rootContext)
             }
@@ -234,7 +210,7 @@ fun AppContent() {
                     isPinUnlocked = true
                 }
             )
-        } else if (user == null && hasPin && !isPinUnlocked) {
+        } else if (!isPinUnlocked) {
             val savedBusinessName = remember(localModeEnabled, localProfileCreated) {
                 LocalPosRepository.readSavedBusinessName(rootContext)
             }
@@ -244,7 +220,7 @@ fun AppContent() {
                 onOpenLanguagePicker = { showLanguagePicker = true },
                 onUnlocked = { isPinUnlocked = true }
             )
-        } else if (user == null) {
+        } else {
             val localUid = LocalPosRepository.LOCAL_USER_ID
             androidx.compose.runtime.key(localUid) {
                 val viewModel: PosViewModel = viewModel(
@@ -266,7 +242,6 @@ fun AppContent() {
                 TrustPosShell(
                     viewModel = viewModel,
                     languageCode = languageCode,
-                    isLocalMode = true,
                     onExitLocalMode = {
                         hasPin = PinSecurity.hasPin(rootContext)
                         if (hasPin) {
@@ -276,46 +251,6 @@ fun AppContent() {
                             saveLocalMode(rootContext, false)
                         }
                     },
-                    onOpenLanguagePicker = { showLanguagePicker = true }
-                )
-            }
-        } else {
-            val uid = user.uid
-            androidx.compose.runtime.key(uid) {
-                val viewModel: PosViewModel = viewModel(
-                    key = uid,
-                    factory = viewModelFactory {
-                        initializer {
-                            val app = checkNotNull(this[APPLICATION_KEY]) {
-                                "APPLICATION_KEY missing from CreationExtras"
-                            }
-                            val databaseId = app.getString(R.string.firestore_database_id)
-                            val db = FirebaseFirestore.getInstance(databaseId)
-                            try {
-                                db.firestoreSettings = firestoreSettings {
-                                    setLocalCacheSettings(
-                                        persistentCacheSettings {
-                                            setSizeBytes(100L * 1024L * 1024L)
-                                        }
-                                    )
-                                }
-                            } catch (_: IllegalStateException) {
-                                // Already started with existing settings
-                            }
-                            val devId = getOrCreateDeviceId(app)
-                            PosViewModel(
-                                repository = PosRepository(db, isOnline = { isDeviceOnline(app) }),
-                                currentUserId = uid,
-                                deviceId = devId
-                            )
-                        }
-                    }
-                )
-                TrustPosShell(
-                    viewModel = viewModel,
-                    languageCode = languageCode,
-                    isLocalMode = false,
-                    onExitLocalMode = {},
                     onOpenLanguagePicker = { showLanguagePicker = true }
                 )
             }
@@ -399,19 +334,14 @@ private fun getOrCreateDeviceId(context: Context): String {
 private fun TrustPosShell(
     viewModel: PosViewModel,
     languageCode: String,
-    isLocalMode: Boolean,
     onExitLocalMode: () -> Unit,
     onOpenLanguagePicker: () -> Unit
 ) {
     val s = LocalAppStrings.current
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val uiState by viewModel.dashboardState.collectAsStateWithLifecycle()
     val draft by viewModel.draft.collectAsStateWithLifecycle()
-    val isOnline by remember(context) { observeNetworkOnline(context) }
-        .collectAsStateWithLifecycle(initialValue = isDeviceOnline(context))
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -610,69 +540,32 @@ private fun TrustPosShell(
                                     onLanguageClick = onOpenLanguagePicker,
                                     onCurrencyClick = { showCurrencyPicker = true },
                                     onBadgeClick = { viewModel.openSubscription() },
-                                    onSignOutClick = {
-                                        if (isLocalMode) {
-                                            onExitLocalMode()
-                                        } else {
-                                            signOut(credentialManager, scope)
-                                        }
-                                    }
+                                    onSignOutClick = onExitLocalMode
                                 )
 
-                                if (isLocalMode) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("local_mode_banner")
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("local_mode_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.CloudOff,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSecondaryContainer
-                                            )
-                                            Text(
-                                                text = "All data is stored locally on your device.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                    }
-                                } else if (!isOnline) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("offline_mode_banner")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.CloudOff,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSecondaryContainer
-                                            )
-                                            Text(
-                                                text = if (languageCode.startsWith("ar")) {
-                                                    "وضع عدم الاتصال — التعديلات والفواتير تُحفظ على الجهاز وتُزامَن تلقائياً عند عودة الإنترنت."
-                                                } else {
-                                                    "Offline mode — changes are saved locally and sync automatically when back online."
-                                                },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = Icons.Outlined.CloudOff,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                        Text(
+                                            text = "All data is stored locally on your device.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.weight(1f)
+                                        )
                                     }
                                 }
 
