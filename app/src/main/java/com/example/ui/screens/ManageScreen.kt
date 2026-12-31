@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -55,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -120,6 +123,7 @@ fun ManageScreen(
     onStopSub: (String, () -> Unit) -> Unit
 ) {
     val s = LocalAppStrings.current
+    val uriHandler = LocalUriHandler.current
     val trialEndedOrExpired = !subStatus.active && (subStatus.expired || config.trialUsed)
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (!trialEndedOrExpired) {
@@ -203,6 +207,27 @@ fun ManageScreen(
                     onStartTrial = onStartTrial,
                     onActivateSub = onActivateSub,
                     onStopSub = onStopSub
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.material3.TextButton(
+                onClick = { uriHandler.openUri(PosConstants.PRIVACY_POLICY_URL) },
+                modifier = Modifier.testTag("manage_privacy_policy_link")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.PrivacyTip,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (languageCode.startsWith("ar")) "سياسة الخصوصية" else "Privacy Policy",
+                    style = MaterialTheme.typography.labelLarge
                 )
             }
         }

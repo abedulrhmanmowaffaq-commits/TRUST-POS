@@ -1,0 +1,97 @@
+{
+  "project_info": {
+    "project_number": "844629322697",
+    "project_id": "gen-lang-client-06310819-ec8ab",
+    "storage_bucket": "gen-lang-client-06310819-ec8ab.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:844629322697:android:fc5da83fa14188ccdd9618",
+        "android_client_info": {
+          "package_name": "com.aistudio.trustcalc.kvrpmz"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "844629322697-o68f9tme8cgjql63pajobul90uvop9e0.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAXec-8XgHLZI0fYbWN8m6BIj-gx7MPAAI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "844629322697-o68f9tme8cgjql63pajobul90uvop9e0.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:844629322697:android:f8eafbdb50528d13dd9618",
+        "android_client_info": {
+          "package_name": "com.aistudio.trusthealth.kqzmvp"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "844629322697-o68f9tme8cgjql63pajobul90uvop9e0.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAXec-8XgHLZI0fYbWN8m6BIj-gx7MPAAI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "844629322697-o68f9tme8cgjql63pajobul90uvop9e0.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:844629322697:android:3006308de037b84cdd9618",
+        "android_client_info": {
+          "package_name": "com.aistudio.trustpos.vqmkzx"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "844629322697-o68f9tme8cgjql63pajobul90uvop9e0.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAXec-8XgHLZI0fYbWN8m6BIj-gx7MPAAI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "844629322697-o68f9tme8cgjql63pajobul90uvop9e0.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -18,6 +18,7 @@ object PosConstants {
     const val STOP_SUB_PASSWORD = "A411403751"
     const val DEV_CONTACT = "+970 595108052"
     const val DEV_WHATSAPP_URL = "https://wa.me/970595108052"
+    const val PRIVACY_POLICY_URL = "https://cheery-sable-a5f8df.netlify.app/"
     const val TRIAL_DAYS = 7L
 
     // Fill with your real iBURAQ details (never hardcode fake IBAN/Alias values).

@@ -1444,7 +1444,7 @@ html[dir="rtl"] .cur-item{text-align:right}
       '</section>';
     }
 
-    html += '<footer>' + esc(t("footerCopyright")) + '</footer>';
+    html += '<footer>' + esc(t("footerCopyright")) + ' · <a href="https://cheery-sable-a5f8df.netlify.app/" target="_blank" rel="noopener noreferrer" style="color:inherit;font-weight:600;text-decoration:underline">' + (state.lang && state.lang.indexOf("ar") === 0 ? "سياسة الخصوصية" : "Privacy Policy") + '</a></footer>';
     if(showCurModal){
       var isPayModal = curModalPurpose === "payment";
       html += '<div class="cur-modal-bg" id="curModalBg">' +
