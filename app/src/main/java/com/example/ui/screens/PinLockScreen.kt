@@ -383,6 +383,199 @@ private fun PinKeypadDigitButton(
 }
 
 @Composable
+fun PinSetupScreen(
+    businessName: String,
+    languageCode: String,
+    onOpenLanguagePicker: () -> Unit,
+    onPinSet: (String) -> Unit
+) {
+    val s = LocalAppStrings.current
+    val langInfo = remember(languageCode) { WorldLanguages.findLanguage(languageCode) }
+
+    var pinCode by rememberSaveable { mutableStateOf("") }
+    var confirmPin by rememberSaveable { mutableStateOf("") }
+    var pinVisible by rememberSaveable { mutableStateOf(false) }
+    var errorMsg by rememberSaveable { mutableStateOf<String?>(null) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(
+                        MaterialTheme.colorScheme.background,
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    )
+                )
+            )
+            .safeDrawingPadding()
+            .padding(20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 440.dp)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                StatusPill(
+                    text = "${langInfo.code.uppercase(Locale.US)} · ${langInfo.nativeName}",
+                    isActive = true,
+                    onClick = onOpenLanguagePicker,
+                    modifier = Modifier.testTag("pin_setup_language_button")
+                )
+            }
+
+            Image(
+                painter = painterResource(id = R.drawable.trust_software_logo),
+                contentDescription = "Trust Software Logo",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(68.dp)
+                    .clip(RoundedCornerShape(16.dp))
+            )
+
+            Text(
+                text = businessName.ifBlank { PosConstants.BRAND_NAME },
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center
+            )
+
+            Card(
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(30.dp)
+                    )
+
+                    Text(
+                        text = s.pinSetTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    Text(
+                        text = s.pinHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+
+                    OutlinedTextField(
+                        value = pinCode,
+                        onValueChange = { raw ->
+                            pinCode = raw.filter { it.isDigit() }.take(PinSecurity.PIN_LENGTH)
+                            errorMsg = null
+                        },
+                        label = { Text(s.pinCodeLabel) },
+                        leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { pinVisible = !pinVisible },
+                                modifier = Modifier.testTag("pin_setup_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (pinVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = if (pinVisible) "Hide PIN" else "Show PIN"
+                                )
+                            }
+                        },
+                        visualTransformation = if (pinVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pin_setup_input")
+                    )
+
+                    OutlinedTextField(
+                        value = confirmPin,
+                        onValueChange = { raw ->
+                            confirmPin = raw.filter { it.isDigit() }.take(PinSecurity.PIN_LENGTH)
+                            errorMsg = null
+                        },
+                        label = { Text(s.pinConfirmLabel) },
+                        leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+                        visualTransformation = if (pinVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pin_setup_confirm_input")
+                    )
+
+                    if (errorMsg != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("pin_setup_error_banner")
+                        ) {
+                            Text(
+                                text = errorMsg.orEmpty(),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodySmall,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            when {
+                                !PinSecurity.isValidPin(pinCode) -> errorMsg = s.pinRequiredError
+                                pinCode != confirmPin -> errorMsg = s.pinMismatchError
+                                else -> onPinSet(pinCode)
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("pin_setup_save_button")
+                    ) {
+                        Text(
+                            text = s.pinSaveBtn,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = s.footerCopyright,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
 fun ChangePinDialog(
     hasExistingPin: Boolean,
     onDismiss: () -> Unit,

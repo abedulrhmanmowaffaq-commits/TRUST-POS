@@ -98,6 +98,7 @@ import com.example.ui.screens.InventoryScreen
 import com.example.ui.screens.InvoicesScreen
 import com.example.ui.screens.ManageScreen
 import com.example.ui.screens.PinLockScreen
+import com.example.ui.screens.PinSetupScreen
 import com.example.ui.screens.PosScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SubscriptionSection
@@ -145,20 +146,20 @@ fun AppContent() {
     var localModeEnabled by remember { mutableStateOf(getSavedLocalMode(rootContext)) }
     var localProfileCreated by remember { mutableStateOf(getSavedLocalProfileCreated(rootContext)) }
     var showCreateAccount by remember { mutableStateOf(false) }
-    var isPinUnlocked by remember {
-        mutableStateOf(!PinSecurity.hasPin(rootContext))
-    }
+    var hasPin by remember { mutableStateOf(PinSecurity.hasPin(rootContext)) }
+    var isPinUnlocked by remember { mutableStateOf(!hasPin) }
     var languageCode by remember { mutableStateOf(getSavedLanguageCode(rootContext)) }
     var showLanguagePicker by remember { mutableStateOf(false) }
     val strings = remember(languageCode) { AppTranslations.forCode(rootContext, languageCode) }
     val layoutDirection = if (WorldLanguages.isRtl(languageCode)) LayoutDirection.Rtl else LayoutDirection.Ltr
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    DisposableEffect(lifecycleOwner, user?.uid, localModeEnabled, localProfileCreated) {
+    DisposableEffect(lifecycleOwner, user?.uid, localModeEnabled, localProfileCreated, hasPin) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 val suppressed = PinSecurity.consumeSuppressAutoLock()
-                if (!suppressed && user == null && localModeEnabled && localProfileCreated && PinSecurity.hasPin(rootContext)) {
+                if (!suppressed && user == null && localModeEnabled && localProfileCreated && (hasPin || PinSecurity.hasPin(rootContext))) {
+                    hasPin = PinSecurity.hasPin(rootContext)
                     isPinUnlocked = false
                 }
             }
@@ -194,6 +195,7 @@ fun AppContent() {
                         birthDate = birthDate
                     )
                     PinSecurity.savePin(rootContext, pinCode)
+                    hasPin = true
                     saveLocalProfileCreated(rootContext, true)
                     saveLocalMode(rootContext, true)
                     isPinUnlocked = true
@@ -211,13 +213,28 @@ fun AppContent() {
                     if (localProfileCreated) {
                         localModeEnabled = true
                         saveLocalMode(rootContext, true)
-                        isPinUnlocked = !PinSecurity.hasPin(rootContext)
+                        hasPin = PinSecurity.hasPin(rootContext)
+                        isPinUnlocked = !hasPin
                     } else {
                         showCreateAccount = true
                     }
                 }
             )
-        } else if (user == null && PinSecurity.hasPin(rootContext) && !isPinUnlocked) {
+        } else if (user == null && !hasPin) {
+            val savedBusinessName = remember(localModeEnabled, localProfileCreated) {
+                LocalPosRepository.readSavedBusinessName(rootContext)
+            }
+            PinSetupScreen(
+                businessName = savedBusinessName,
+                languageCode = languageCode,
+                onOpenLanguagePicker = { showLanguagePicker = true },
+                onPinSet = { newPin ->
+                    PinSecurity.savePin(rootContext, newPin)
+                    hasPin = true
+                    isPinUnlocked = true
+                }
+            )
+        } else if (user == null && hasPin && !isPinUnlocked) {
             val savedBusinessName = remember(localModeEnabled, localProfileCreated) {
                 LocalPosRepository.readSavedBusinessName(rootContext)
             }
@@ -251,7 +268,8 @@ fun AppContent() {
                     languageCode = languageCode,
                     isLocalMode = true,
                     onExitLocalMode = {
-                        if (PinSecurity.hasPin(rootContext)) {
+                        hasPin = PinSecurity.hasPin(rootContext)
+                        if (hasPin) {
                             isPinUnlocked = false
                         } else {
                             localModeEnabled = false
