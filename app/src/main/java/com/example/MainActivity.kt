@@ -33,12 +33,16 @@ import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.Assessment
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.PointOfSale
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
@@ -70,6 +74,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.authStateFlow
 import com.example.auth.signOut
+import com.example.data.LocalPosRepository
 import com.example.data.PosRepository
 import com.example.model.AppStrings
 import com.example.model.AppTranslations
@@ -93,6 +98,8 @@ import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SubscriptionSection
 import com.example.ui.theme.TrustPosTheme
 import com.example.util.PdfAndExportHelper
+import com.example.util.isDeviceOnline
+import com.example.util.observeNetworkOnline
 import com.example.viewmodel.FlashKey
 import com.example.viewmodel.MainDestination
 import com.example.viewmodel.ManageSection
@@ -102,6 +109,8 @@ import com.example.viewmodel.UiState
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.firestoreSettings
+import com.google.firebase.firestore.persistentCacheSettings
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -127,22 +136,64 @@ fun AppContent() {
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val user = currentUser
 
+    var localModeEnabled by remember { mutableStateOf(getSavedLocalMode(rootContext)) }
     var languageCode by remember { mutableStateOf(getSavedLanguageCode(rootContext)) }
     var showLanguagePicker by remember { mutableStateOf(false) }
     val strings = remember(languageCode) { AppTranslations.forCode(rootContext, languageCode) }
     val layoutDirection = if (WorldLanguages.isRtl(languageCode)) LayoutDirection.Rtl else LayoutDirection.Ltr
+
+    LaunchedEffect(user?.uid) {
+        if (user != null && localModeEnabled) {
+            localModeEnabled = false
+            saveLocalMode(rootContext, false)
+        }
+    }
 
     CompositionLocalProvider(
         LocalAppStrings provides strings,
         LocalLanguageCode provides languageCode,
         LocalLayoutDirection provides layoutDirection
     ) {
-        if (user == null) {
+        if (user == null && !localModeEnabled) {
             AuthScreen(
                 languageCode = languageCode,
                 onOpenLanguagePicker = { showLanguagePicker = true },
-                onAuthSuccess = { /* AuthStateListener updates currentUser reactively */ }
+                onAuthSuccess = { /* AuthStateListener updates currentUser reactively */ },
+                onContinueLocal = {
+                    localModeEnabled = true
+                    saveLocalMode(rootContext, true)
+                }
             )
+        } else if (user == null) {
+            val localUid = LocalPosRepository.LOCAL_USER_ID
+            androidx.compose.runtime.key(localUid) {
+                val viewModel: PosViewModel = viewModel(
+                    key = localUid,
+                    factory = viewModelFactory {
+                        initializer {
+                            val app = checkNotNull(this[APPLICATION_KEY]) {
+                                "APPLICATION_KEY missing from CreationExtras"
+                            }
+                            val devId = getOrCreateDeviceId(app)
+                            PosViewModel(
+                                repository = LocalPosRepository(app),
+                                currentUserId = localUid,
+                                deviceId = devId
+                            )
+                        }
+                    }
+                )
+                TrustPosShell(
+                    viewModel = viewModel,
+                    languageCode = languageCode,
+                    isLocalMode = true,
+                    onExitLocalMode = {
+                        localModeEnabled = false
+                        saveLocalMode(rootContext, false)
+                    },
+                    onOpenLanguagePicker = { showLanguagePicker = true }
+                )
+            }
         } else {
             val uid = user.uid
             androidx.compose.runtime.key(uid) {
@@ -155,14 +206,31 @@ fun AppContent() {
                             }
                             val databaseId = app.getString(R.string.firestore_database_id)
                             val db = FirebaseFirestore.getInstance(databaseId)
+                            try {
+                                db.firestoreSettings = firestoreSettings {
+                                    setLocalCacheSettings(
+                                        persistentCacheSettings {
+                                            setSizeBytes(100L * 1024L * 1024L)
+                                        }
+                                    )
+                                }
+                            } catch (_: IllegalStateException) {
+                                // Already started with existing settings
+                            }
                             val devId = getOrCreateDeviceId(app)
-                            PosViewModel(PosRepository(db), uid, devId)
+                            PosViewModel(
+                                repository = PosRepository(db, isOnline = { isDeviceOnline(app) }),
+                                currentUserId = uid,
+                                deviceId = devId
+                            )
                         }
                     }
                 )
                 TrustPosShell(
                     viewModel = viewModel,
                     languageCode = languageCode,
+                    isLocalMode = false,
+                    onExitLocalMode = {},
                     onOpenLanguagePicker = { showLanguagePicker = true }
                 )
             }
@@ -192,6 +260,16 @@ private fun getSavedLanguageCode(context: Context): String {
 private fun saveLanguageCode(context: Context, code: String) {
     val prefs = context.getSharedPreferences("trust_pos_prefs", Context.MODE_PRIVATE)
     prefs.edit().putString("app_language", WorldLanguages.normalizeCode(code)).apply()
+}
+
+private fun getSavedLocalMode(context: Context): Boolean {
+    val prefs = context.getSharedPreferences("trust_pos_prefs", Context.MODE_PRIVATE)
+    return prefs.getBoolean("local_mode_enabled", false)
+}
+
+private fun saveLocalMode(context: Context, enabled: Boolean) {
+    val prefs = context.getSharedPreferences("trust_pos_prefs", Context.MODE_PRIVATE)
+    prefs.edit().putBoolean("local_mode_enabled", enabled).apply()
 }
 
 private fun localizedDestLabel(dest: MainDestination, s: AppStrings): String = when (dest) {
@@ -226,6 +304,8 @@ private fun getOrCreateDeviceId(context: Context): String {
 private fun TrustPosShell(
     viewModel: PosViewModel,
     languageCode: String,
+    isLocalMode: Boolean,
+    onExitLocalMode: () -> Unit,
     onOpenLanguagePicker: () -> Unit
 ) {
     val s = LocalAppStrings.current
@@ -235,6 +315,8 @@ private fun TrustPosShell(
 
     val uiState by viewModel.dashboardState.collectAsStateWithLifecycle()
     val draft by viewModel.draft.collectAsStateWithLifecycle()
+    val isOnline by remember(context) { observeNetworkOnline(context) }
+        .collectAsStateWithLifecycle(initialValue = isDeviceOnline(context))
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -434,9 +516,83 @@ private fun TrustPosShell(
                                     onCurrencyClick = { showCurrencyPicker = true },
                                     onBadgeClick = { viewModel.openSubscription() },
                                     onSignOutClick = {
-                                        signOut(credentialManager, scope)
+                                        if (isLocalMode) {
+                                            onExitLocalMode()
+                                        } else {
+                                            signOut(credentialManager, scope)
+                                        }
                                     }
                                 )
+
+                                if (isLocalMode) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("local_mode_banner")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.CloudOff,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                            Text(
+                                                text = if (languageCode.startsWith("ar")) {
+                                                    "الوضع المحلي (بدون حساب) — البيانات محفوظة على هذا الجهاز فقط."
+                                                } else {
+                                                    "Local Mode (No Account) — data is saved on this device only."
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            TextButton(
+                                                onClick = onExitLocalMode,
+                                                modifier = Modifier.testTag("switch_to_google_button")
+                                            ) {
+                                                Text(
+                                                    text = if (languageCode.startsWith("ar")) "دخول Google" else "Google",
+                                                    style = MaterialTheme.typography.labelMedium
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else if (!isOnline) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("offline_mode_banner")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.CloudOff,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                            Text(
+                                                text = if (languageCode.startsWith("ar")) {
+                                                    "وضع عدم الاتصال — التعديلات والفواتير تُحفظ على الجهاز وتُزامَن تلقائياً عند عودة الإنترنت."
+                                                } else {
+                                                    "Offline mode — changes are saved locally and sync automatically when back online."
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                        }
+                                    }
+                                }
 
                                 FlashMessageBanner(
                                     banner = draft.flashBanner,

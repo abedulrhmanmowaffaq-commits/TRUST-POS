@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -32,6 +33,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,14 +64,18 @@ import com.example.auth.onGoogleSignInClicked
 import com.example.model.LocalAppStrings
 import com.example.model.PosConstants
 import com.example.model.WorldLanguages
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.StatusPill
+import com.example.util.isDeviceOnline
+import com.example.util.observeNetworkOnline
 import java.util.Locale
 
 @Composable
 fun AuthScreen(
     languageCode: String,
     onOpenLanguagePicker: () -> Unit,
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    onContinueLocal: () -> Unit
 ) {
     val s = LocalAppStrings.current
     val langInfo = remember(languageCode) { WorldLanguages.findLanguage(languageCode) }
@@ -80,6 +86,8 @@ fun AuthScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    val isOnline by remember(context) { observeNetworkOnline(context) }
+        .collectAsStateWithLifecycle(initialValue = isDeviceOnline(context))
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -180,6 +188,38 @@ fun AuthScreen(
                         subtitle = s.featureCloudDesc
                     )
 
+                    if (!isOnline) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("auth_offline_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CloudOff,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (languageCode.startsWith("ar")) {
+                                        "لا يوجد اتصال بالإنترنت — يتطلب تسجيل الدخول الأول اتصالاً بالإنترنت، وبعدها يعمل التطبيق بدون إنترنت."
+                                    } else {
+                                        "No internet connection — first-time sign-in requires internet, then the app works offline."
+                                    },
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+
                     if (errorMsg != null) {
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer,
@@ -215,6 +255,11 @@ fun AuthScreen(
                                 scope = scope,
                                 onAuthCancelled = {
                                     isLoading = false
+                                    errorMsg = if (languageCode.startsWith("ar")) {
+                                        "لم يكتمل تسجيل الدخول عبر Google. يمكنك المحاولة مجدداً أو الدخول مباشرة بالوضع المحلي بالأسفل."
+                                    } else {
+                                        "Google Sign-In did not complete. Retry or continue directly in Local Mode below."
+                                    }
                                 }
                             )
                         },
@@ -241,6 +286,39 @@ fun AuthScreen(
                             Text(s.signInWithGoogle, style = MaterialTheme.typography.labelLarge)
                         }
                     }
+
+                    OutlinedButton(
+                        onClick = onContinueLocal,
+                        enabled = !isLoading,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("continue_local_button")
+                    ) {
+                        Text(
+                            text = if (languageCode.startsWith("ar")) {
+                                "الدخول بدون تسجيل (الوضع المحلي)"
+                            } else {
+                                "Continue Without Sign-In (Local)"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    Text(
+                        text = if (languageCode.startsWith("ar")) {
+                            "في الوضع المحلي تُحفَظ بياناتك على هذا الجهاز فقط بدون حساب أو إنترنت. للمزامنة السحابية استخدم Google."
+                        } else {
+                            "Local Mode stores your data on this device only with no account or internet required. Use Google for cloud sync."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
 

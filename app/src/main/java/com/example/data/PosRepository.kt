@@ -14,11 +14,14 @@ import com.example.model.StoreConfig
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.android.gms.tasks.Task
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -27,6 +30,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -36,13 +40,60 @@ import kotlin.math.max
 
 class PosRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
-) {
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val isOnline: () -> Boolean = { true }
+) : PosDataSource {
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
         )
     )
+
+    private suspend fun awaitWrite(task: Task<*>) {
+        // When offline, Firestore persists writes locally immediately and updates snapshots()
+        // via latency compensation, syncing automatically when connectivity returns.
+        if (!isOnline()) return
+        withTimeoutOrNull(WRITE_TIMEOUT_MS) {
+            task.await()
+        }
+    }
+
+    private suspend fun configExists(ref: DocumentReference): Boolean {
+        if (!isOnline()) {
+            return try {
+                ref.get(Source.CACHE).await().exists()
+            } catch (_: Exception) {
+                false
+            }
+        }
+        return try {
+            val snap = withTimeoutOrNull(READ_TIMEOUT_MS) {
+                ref.get().await()
+            }
+            if (snap != null) {
+                snap.exists()
+            } else {
+                try {
+                    ref.get(Source.CACHE).await().exists()
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            try {
+                ref.get(Source.CACHE).await().exists()
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    private companion object {
+        const val READ_TIMEOUT_MS = 3_500L
+        const val WRITE_TIMEOUT_MS = 3_500L
+    }
 
     private fun requireUserId(): String {
         return auth.currentUser?.uid
@@ -69,7 +120,7 @@ class PosRepository(
             throw error
         }
 
-    fun observeStoreConfig(userId: String): Flow<StoreConfig> = flow {
+    override fun observeStoreConfig(userId: String): Flow<StoreConfig> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Signed-in user mismatch" }
         val docRef = configDoc(uid)
@@ -90,7 +141,7 @@ class PosRepository(
         )
     }
 
-    fun observeProducts(userId: String): Flow<List<Product>> = flow {
+    override fun observeProducts(userId: String): Flow<List<Product>> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Signed-in user mismatch" }
         val colRef = productsCol(uid)
@@ -109,7 +160,7 @@ class PosRepository(
         )
     }
 
-    fun observeInvoices(userId: String): Flow<List<Invoice>> = flow {
+    override fun observeInvoices(userId: String): Flow<List<Invoice>> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Signed-in user mismatch" }
         val colRef = invoicesCol(uid)
@@ -127,7 +178,7 @@ class PosRepository(
         )
     }
 
-    fun observeExpenses(userId: String): Flow<List<Expense>> = flow {
+    override fun observeExpenses(userId: String): Flow<List<Expense>> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Signed-in user mismatch" }
         val colRef = expensesCol(uid)
@@ -145,7 +196,7 @@ class PosRepository(
         )
     }
 
-    fun observeDebts(userId: String): Flow<List<Debt>> = flow {
+    override fun observeDebts(userId: String): Flow<List<Debt>> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Signed-in user mismatch" }
         val colRef = debtsCol(uid)
@@ -182,13 +233,12 @@ class PosRepository(
 
     private suspend fun ensureConfigDocument(uid: String) {
         val ref = configDoc(uid)
-        val snap = ref.get().await()
-        if (!snap.exists()) {
-            ref.set(defaultConfigMap(uid)).await()
+        if (!configExists(ref)) {
+            awaitWrite(ref.set(defaultConfigMap(uid)))
         }
     }
 
-    suspend fun saveSettings(
+    override suspend fun saveSettings(
         userId: String,
         storeName: String,
         address: String,
@@ -206,26 +256,29 @@ class PosRepository(
             val cleanCurrency = currency.trim().ifEmpty { "$" }.take(12)
 
             val ref = configDoc(uid)
-            val snap = ref.get().await()
-            if (!snap.exists()) {
-                ref.set(
-                    defaultConfigMap(uid).toMutableMap().apply {
-                        put("storeName", cleanName)
-                        put("address", cleanAddress)
-                        put("phone", cleanPhone)
-                        put("currency", cleanCurrency)
-                    }
-                ).await()
-            } else {
-                ref.update(
-                    mapOf(
-                        "storeName" to cleanName,
-                        "address" to cleanAddress,
-                        "phone" to cleanPhone,
-                        "currency" to cleanCurrency,
-                        "updatedAt" to FieldValue.serverTimestamp()
+            if (!configExists(ref)) {
+                awaitWrite(
+                    ref.set(
+                        defaultConfigMap(uid).toMutableMap().apply {
+                            put("storeName", cleanName)
+                            put("address", cleanAddress)
+                            put("phone", cleanPhone)
+                            put("currency", cleanCurrency)
+                        }
                     )
-                ).await()
+                )
+            } else {
+                awaitWrite(
+                    ref.update(
+                        mapOf(
+                            "storeName" to cleanName,
+                            "address" to cleanAddress,
+                            "phone" to cleanPhone,
+                            "currency" to cleanCurrency,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                )
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -236,7 +289,7 @@ class PosRepository(
         }
     }
 
-    suspend fun updateSubscription(
+    override suspend fun updateSubscription(
         userId: String,
         trialUsed: Boolean,
         active: Boolean,
@@ -255,30 +308,33 @@ class PosRepository(
             val safeNote = note.take(120)
 
             val ref = configDoc(uid)
-            val snap = ref.get().await()
-            if (!snap.exists()) {
-                ref.set(
-                    defaultConfigMap(uid).toMutableMap().apply {
-                        put("trialUsed", trialUsed)
-                        put("subActive", active)
-                        put("subDays", safeDays)
-                        put("subExpiresAt", safeExp)
-                        put("subPlan", safePlan)
-                        put("subNote", safeNote)
-                    }
-                ).await()
-            } else {
-                ref.update(
-                    mapOf(
-                        "trialUsed" to trialUsed,
-                        "subActive" to active,
-                        "subDays" to safeDays,
-                        "subExpiresAt" to safeExp,
-                        "subPlan" to safePlan,
-                        "subNote" to safeNote,
-                        "updatedAt" to FieldValue.serverTimestamp()
+            if (!configExists(ref)) {
+                awaitWrite(
+                    ref.set(
+                        defaultConfigMap(uid).toMutableMap().apply {
+                            put("trialUsed", trialUsed)
+                            put("subActive", active)
+                            put("subDays", safeDays)
+                            put("subExpiresAt", safeExp)
+                            put("subPlan", safePlan)
+                            put("subNote", safeNote)
+                        }
                     )
-                ).await()
+                )
+            } else {
+                awaitWrite(
+                    ref.update(
+                        mapOf(
+                            "trialUsed" to trialUsed,
+                            "subActive" to active,
+                            "subDays" to safeDays,
+                            "subExpiresAt" to safeExp,
+                            "subPlan" to safePlan,
+                            "subNote" to safeNote,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                )
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -289,7 +345,7 @@ class PosRepository(
         }
     }
 
-    suspend fun addProduct(
+    override suspend fun addProduct(
         userId: String,
         name: String,
         cat: String,
@@ -309,18 +365,20 @@ class PosRepository(
             val safeStock = max(0L, stock)
 
             val docRef = productsCol(uid).document()
-            docRef.set(
-                mapOf(
-                    "userId" to uid,
-                    "name" to cleanName,
-                    "cat" to cleanCat,
-                    "cost" to safeCost,
-                    "price" to safePrice,
-                    "stock" to safeStock,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            awaitWrite(
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "name" to cleanName,
+                        "cat" to cleanCat,
+                        "cost" to safeCost,
+                        "price" to safePrice,
+                        "stock" to safeStock,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            ).await()
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -330,13 +388,13 @@ class PosRepository(
         }
     }
 
-    suspend fun deleteProduct(userId: String, productId: String): Result<Unit> {
+    override suspend fun deleteProduct(userId: String, productId: String): Result<Unit> {
         val path = "users/$userId/products/$productId"
         return try {
             val uid = requireUserId()
             check(uid == userId)
             require(productId.isNotBlank())
-            productsCol(uid).document(productId).delete().await()
+            awaitWrite(productsCol(uid).document(productId).delete())
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -346,7 +404,7 @@ class PosRepository(
         }
     }
 
-    suspend fun deleteAllProducts(userId: String, productIds: List<String>): Result<Unit> {
+    override suspend fun deleteAllProducts(userId: String, productIds: List<String>): Result<Unit> {
         val path = "users/$userId/products"
         return try {
             val uid = requireUserId()
@@ -356,7 +414,7 @@ class PosRepository(
             productIds.forEach { id ->
                 if (id.isNotBlank()) batch.delete(productsCol(uid).document(id))
             }
-            batch.commit().await()
+            awaitWrite(batch.commit())
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -366,7 +424,7 @@ class PosRepository(
         }
     }
 
-    suspend fun loadGroceryPreset(userId: String, currentProducts: List<Product>): Result<Int> {
+    override suspend fun loadGroceryPreset(userId: String, currentProducts: List<Product>): Result<Int> {
         val path = "users/$userId/products"
         return try {
             val uid = requireUserId()
@@ -409,7 +467,7 @@ class PosRepository(
                     added++
                 }
             }
-            batch.commit().await()
+            awaitWrite(batch.commit())
             Result.success(added)
         } catch (e: CancellationException) {
             throw e
@@ -419,7 +477,7 @@ class PosRepository(
         }
     }
 
-    suspend fun issueInvoice(
+    override suspend fun issueInvoice(
         userId: String,
         config: StoreConfig,
         cart: List<CartItem>,
@@ -489,7 +547,7 @@ class PosRepository(
                 }
             }
 
-            batch.commit().await()
+            awaitWrite(batch.commit())
 
             val issued = Invoice(
                 id = invDocRef.id,
@@ -513,7 +571,7 @@ class PosRepository(
         }
     }
 
-    suspend fun resetSales(userId: String, invoiceIds: List<String>): Result<Unit> {
+    override suspend fun resetSales(userId: String, invoiceIds: List<String>): Result<Unit> {
         val path = "users/$userId/invoices"
         return try {
             val uid = requireUserId()
@@ -521,9 +579,11 @@ class PosRepository(
             ensureConfigDocument(uid)
             val chunks = invoiceIds.filter { it.isNotBlank() }.chunked(400)
             if (chunks.isEmpty()) {
-                configDoc(uid).update(
-                    mapOf("invoiceSeq" to 0L, "updatedAt" to FieldValue.serverTimestamp())
-                ).await()
+                awaitWrite(
+                    configDoc(uid).update(
+                        mapOf("invoiceSeq" to 0L, "updatedAt" to FieldValue.serverTimestamp())
+                    )
+                )
                 return Result.success(Unit)
             }
             chunks.forEachIndexed { idx, chunk ->
@@ -535,7 +595,7 @@ class PosRepository(
                         mapOf("invoiceSeq" to 0L, "updatedAt" to FieldValue.serverTimestamp())
                     )
                 }
-                batch.commit().await()
+                awaitWrite(batch.commit())
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -546,7 +606,7 @@ class PosRepository(
         }
     }
 
-    suspend fun addExpense(userId: String, title: String, amount: Double): Result<Unit> {
+    override suspend fun addExpense(userId: String, title: String, amount: Double): Result<Unit> {
         val path = "users/$userId/expenses"
         return try {
             val uid = requireUserId()
@@ -554,16 +614,18 @@ class PosRepository(
             val cleanTitle = title.trim().take(120)
             require(cleanTitle.isNotEmpty()) { "Description is required." }
             val safeAmount = max(0.0, amount)
-            expensesCol(uid).document().set(
-                mapOf(
-                    "userId" to uid,
-                    "title" to cleanTitle,
-                    "amount" to safeAmount,
-                    "ts" to System.currentTimeMillis(),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            awaitWrite(
+                expensesCol(uid).document().set(
+                    mapOf(
+                        "userId" to uid,
+                        "title" to cleanTitle,
+                        "amount" to safeAmount,
+                        "ts" to System.currentTimeMillis(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            ).await()
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -573,13 +635,13 @@ class PosRepository(
         }
     }
 
-    suspend fun deleteExpense(userId: String, expenseId: String): Result<Unit> {
+    override suspend fun deleteExpense(userId: String, expenseId: String): Result<Unit> {
         val path = "users/$userId/expenses/$expenseId"
         return try {
             val uid = requireUserId()
             check(uid == userId)
             require(expenseId.isNotBlank())
-            expensesCol(uid).document(expenseId).delete().await()
+            awaitWrite(expensesCol(uid).document(expenseId).delete())
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -589,7 +651,7 @@ class PosRepository(
         }
     }
 
-    suspend fun addDebt(userId: String, name: String, amount: Double): Result<Unit> {
+    override suspend fun addDebt(userId: String, name: String, amount: Double): Result<Unit> {
         val path = "users/$userId/debts"
         return try {
             val uid = requireUserId()
@@ -597,16 +659,18 @@ class PosRepository(
             val cleanName = name.trim().take(120)
             require(cleanName.isNotEmpty()) { "Name is required." }
             val safeAmount = max(0.0, amount)
-            debtsCol(uid).document().set(
-                mapOf(
-                    "userId" to uid,
-                    "name" to cleanName,
-                    "amount" to safeAmount,
-                    "ts" to System.currentTimeMillis(),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            awaitWrite(
+                debtsCol(uid).document().set(
+                    mapOf(
+                        "userId" to uid,
+                        "name" to cleanName,
+                        "amount" to safeAmount,
+                        "ts" to System.currentTimeMillis(),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            ).await()
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -616,13 +680,13 @@ class PosRepository(
         }
     }
 
-    suspend fun deleteDebt(userId: String, debtId: String): Result<Unit> {
+    override suspend fun deleteDebt(userId: String, debtId: String): Result<Unit> {
         val path = "users/$userId/debts/$debtId"
         return try {
             val uid = requireUserId()
             check(uid == userId)
             require(debtId.isNotBlank())
-            debtsCol(uid).document(debtId).delete().await()
+            awaitWrite(debtsCol(uid).document(debtId).delete())
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -632,7 +696,7 @@ class PosRepository(
         }
     }
 
-    fun buildBackupJson(
+    override fun buildBackupJson(
         config: StoreConfig,
         products: List<Product>,
         invoices: List<Invoice>,
@@ -712,7 +776,7 @@ class PosRepository(
         }.toString(2)
     }
 
-    suspend fun restoreFromBackup(
+    override suspend fun restoreFromBackup(
         userId: String,
         currentProducts: List<Product>,
         currentInvoices: List<Invoice>,
@@ -749,7 +813,7 @@ class PosRepository(
             deletes.chunked(400).forEach { chunk ->
                 val b = db.batch()
                 chunk.forEach { b.delete(it) }
-                b.commit().await()
+                awaitWrite(b.commit())
             }
 
             // Prepare new records (preserving subscription fields in config!)
@@ -851,19 +915,21 @@ class PosRepository(
             writeOps.chunked(400).forEach { chunk ->
                 val b = db.batch()
                 chunk.forEach { (ref, payload) -> b.set(ref, payload) }
-                b.commit().await()
+                awaitWrite(b.commit())
             }
 
-            configDoc(uid).update(
-                mapOf(
-                    "storeName" to storeName,
-                    "address" to address,
-                    "phone" to phone,
-                    "currency" to currency,
-                    "invoiceSeq" to maxNo,
-                    "updatedAt" to FieldValue.serverTimestamp()
+            awaitWrite(
+                configDoc(uid).update(
+                    mapOf(
+                        "storeName" to storeName,
+                        "address" to address,
+                        "phone" to phone,
+                        "currency" to currency,
+                        "invoiceSeq" to maxNo,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            ).await()
+            )
 
             Result.success(Unit)
         } catch (e: CancellationException) {

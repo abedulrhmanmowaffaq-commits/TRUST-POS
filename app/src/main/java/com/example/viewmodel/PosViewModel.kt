@@ -3,7 +3,7 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.PosRepository
+import com.example.data.PosDataSource
 import com.example.model.AppStrings
 import com.example.model.CartItem
 import com.example.model.Debt
@@ -155,7 +155,7 @@ data class PosDraftState(
 )
 
 class PosViewModel(
-    private val repository: PosRepository,
+    private val repository: PosDataSource,
     private val currentUserId: String,
     val deviceId: String
 ) : ViewModel() {
