@@ -713,5 +713,21 @@ class LocalPosRepository(context: Context) : PosDataSource {
     companion object {
         const val LOCAL_USER_ID = "local_device_user"
         private const val FILE_NAME = "trust_pos_local.json"
+
+        fun readSavedBusinessName(context: Context): String {
+            val file = File(context.applicationContext.filesDir, FILE_NAME)
+            if (!file.exists()) return PosConstants.BRAND_NAME
+            return try {
+                val root = JSONObject(file.readText(Charsets.UTF_8))
+                val name = root.optJSONObject("config")?.optString("storeName", "").orEmpty().trim()
+                if (name.isEmpty() || name.equals("Organization Name", ignoreCase = true) || name == "اسم المؤسسة") {
+                    PosConstants.BRAND_NAME
+                } else {
+                    name
+                }
+            } catch (_: Exception) {
+                PosConstants.BRAND_NAME
+            }
+        }
     }
 }

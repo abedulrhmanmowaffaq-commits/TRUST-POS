@@ -50,6 +50,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -66,7 +67,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -93,11 +97,13 @@ import com.example.ui.screens.CreateAccountScreen
 import com.example.ui.screens.InventoryScreen
 import com.example.ui.screens.InvoicesScreen
 import com.example.ui.screens.ManageScreen
+import com.example.ui.screens.PinLockScreen
 import com.example.ui.screens.PosScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SubscriptionSection
 import com.example.ui.theme.TrustPosTheme
 import com.example.util.PdfAndExportHelper
+import com.example.util.PinSecurity
 import com.example.util.isDeviceOnline
 import com.example.util.observeNetworkOnline
 import com.example.viewmodel.FlashKey
@@ -139,10 +145,27 @@ fun AppContent() {
     var localModeEnabled by remember { mutableStateOf(getSavedLocalMode(rootContext)) }
     var localProfileCreated by remember { mutableStateOf(getSavedLocalProfileCreated(rootContext)) }
     var showCreateAccount by remember { mutableStateOf(false) }
+    var isPinUnlocked by remember {
+        mutableStateOf(!PinSecurity.hasPin(rootContext))
+    }
     var languageCode by remember { mutableStateOf(getSavedLanguageCode(rootContext)) }
     var showLanguagePicker by remember { mutableStateOf(false) }
     val strings = remember(languageCode) { AppTranslations.forCode(rootContext, languageCode) }
     val layoutDirection = if (WorldLanguages.isRtl(languageCode)) LayoutDirection.Rtl else LayoutDirection.Ltr
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner, user?.uid, localModeEnabled, localProfileCreated) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                val suppressed = PinSecurity.consumeSuppressAutoLock()
+                if (!suppressed && user == null && localModeEnabled && localProfileCreated && PinSecurity.hasPin(rootContext)) {
+                    isPinUnlocked = false
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(user?.uid) {
         if (user != null && localModeEnabled) {
@@ -162,7 +185,7 @@ fun AppContent() {
                 languageCode = languageCode,
                 onOpenLanguagePicker = { showLanguagePicker = true },
                 onBack = { showCreateAccount = false },
-                onCreateAccount = { ownerName, businessName, phone, city, birthDate ->
+                onCreateAccount = { ownerName, businessName, phone, city, birthDate, pinCode ->
                     LocalPosRepository(rootContext).saveBusinessProfile(
                         ownerName = ownerName,
                         businessName = businessName,
@@ -170,8 +193,10 @@ fun AppContent() {
                         city = city,
                         birthDate = birthDate
                     )
+                    PinSecurity.savePin(rootContext, pinCode)
                     saveLocalProfileCreated(rootContext, true)
                     saveLocalMode(rootContext, true)
+                    isPinUnlocked = true
                     localProfileCreated = true
                     showCreateAccount = false
                     localModeEnabled = true
@@ -186,10 +211,21 @@ fun AppContent() {
                     if (localProfileCreated) {
                         localModeEnabled = true
                         saveLocalMode(rootContext, true)
+                        isPinUnlocked = !PinSecurity.hasPin(rootContext)
                     } else {
                         showCreateAccount = true
                     }
                 }
+            )
+        } else if (user == null && PinSecurity.hasPin(rootContext) && !isPinUnlocked) {
+            val savedBusinessName = remember(localModeEnabled, localProfileCreated) {
+                LocalPosRepository.readSavedBusinessName(rootContext)
+            }
+            PinLockScreen(
+                businessName = savedBusinessName,
+                languageCode = languageCode,
+                onOpenLanguagePicker = { showLanguagePicker = true },
+                onUnlocked = { isPinUnlocked = true }
             )
         } else if (user == null) {
             val localUid = LocalPosRepository.LOCAL_USER_ID
@@ -215,8 +251,12 @@ fun AppContent() {
                     languageCode = languageCode,
                     isLocalMode = true,
                     onExitLocalMode = {
-                        localModeEnabled = false
-                        saveLocalMode(rootContext, false)
+                        if (PinSecurity.hasPin(rootContext)) {
+                            isPinUnlocked = false
+                        } else {
+                            localModeEnabled = false
+                            saveLocalMode(rootContext, false)
+                        }
                     },
                     onOpenLanguagePicker = { showLanguagePicker = true }
                 )
@@ -653,6 +693,7 @@ private fun TrustPosShell(
                                             onIssueAndPdf = {
                                                 viewModel.issueInvoice(data) { issued ->
                                                     val pdfFile = PdfAndExportHelper.generateInvoicePdf(context, data.config, issued, s)
+                                                    PinSecurity.suppressNextAutoLock()
                                                     PdfAndExportHelper.shareFile(
                                                         context,
                                                         pdfFile,
@@ -669,6 +710,7 @@ private fun TrustPosShell(
                                             invoices = data.invoices,
                                             onExportInvoicePdf = { inv ->
                                                 val file = PdfAndExportHelper.generateInvoicePdf(context, data.config, inv, s)
+                                                PinSecurity.suppressNextAutoLock()
                                                 PdfAndExportHelper.shareFile(
                                                     context,
                                                     file,
@@ -678,6 +720,7 @@ private fun TrustPosShell(
                                             },
                                             onPrintInvoice = { inv ->
                                                 val file = PdfAndExportHelper.generateInvoicePdf(context, data.config, inv, s)
+                                                PinSecurity.suppressNextAutoLock()
                                                 PdfAndExportHelper.printPdfFile(context, file, "Invoice-${inv.formattedNo()}")
                                             }
                                         )
@@ -714,6 +757,7 @@ private fun TrustPosShell(
                                                 val file = PdfAndExportHelper.generateInventoryReportPdf(
                                                     context, data.config, rep, data.products, mRows, mTotal, rLabel, yr, s, languageCode
                                                 )
+                                                PinSecurity.suppressNextAutoLock()
                                                 PdfAndExportHelper.shareFile(context, file, "application/pdf", s.inventoryReportTitle)
                                                 viewModel.showFlashKey(FlashKey.INVENTORY_PDF_GENERATED)
                                             },
@@ -730,6 +774,7 @@ private fun TrustPosShell(
                                                     data.config, rep, data.products, mRows, mTotal, rLabel, yr, s, languageCode
                                                 )
                                                 val dateTag = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                                                PinSecurity.suppressNextAutoLock()
                                                 createCsvLauncher.launch("inventory-report-$dateTag.csv")
                                             },
                                             onPrintReport = {
@@ -744,6 +789,7 @@ private fun TrustPosShell(
                                                 val file = PdfAndExportHelper.generateInventoryReportPdf(
                                                     context, data.config, rep, data.products, mRows, mTotal, rLabel, yr, s, languageCode
                                                 )
+                                                PinSecurity.suppressNextAutoLock()
                                                 PdfAndExportHelper.printPdfFile(context, file, "TrustPOS-Inventory-Report")
                                             }
                                         )
@@ -773,15 +819,18 @@ private fun TrustPosShell(
                                                 val file = PdfAndExportHelper.generateBackupPdf(
                                                     context, data.config, data.products, data.invoices, data.expenses, data.debts, s
                                                 )
+                                                PinSecurity.suppressNextAutoLock()
                                                 PdfAndExportHelper.shareFile(context, file, "application/pdf", s.pdfBackup)
                                                 viewModel.showFlashKey(FlashKey.PDF_BACKUP_GENERATED)
                                             },
                                             onExportBackupJson = {
                                                 pendingJsonBackup = viewModel.buildBackupJson(data)
                                                 val dateTag = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                                                PinSecurity.suppressNextAutoLock()
                                                 createJsonLauncher.launch("Backup-$dateTag.json")
                                             },
                                             onRestoreBackupJson = {
+                                                PinSecurity.suppressNextAutoLock()
                                                 openJsonLauncher.launch(arrayOf("application/json", "*/*"))
                                             },
                                             onResetSales = { viewModel.resetSales(data.invoices) },

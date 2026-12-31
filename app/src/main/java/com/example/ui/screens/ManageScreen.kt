@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Handshake
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Receipt
@@ -443,6 +444,7 @@ private fun SettingsSection(
     onResetSales: () -> Unit
 ) {
     val s = LocalAppStrings.current
+    val context = LocalContext.current
     val currentLang = remember(languageCode) { WorldLanguages.findLanguage(languageCode) }
     var storeName by remember { mutableStateOf(config.resolvedStoreName()) }
     var address by remember { mutableStateOf(config.address) }
@@ -570,6 +572,40 @@ private fun SettingsSection(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            var showPinDialog by remember { mutableStateOf(false) }
+            val hasPin = remember(showPinDialog) { com.example.util.PinSecurity.hasPin(context) }
+            var pinSavedBanner by remember { mutableStateOf(false) }
+            OutlinedButton(
+                onClick = {
+                    pinSavedBanner = false
+                    showPinDialog = true
+                },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("open_change_pin_dialog_button")
+            ) {
+                Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (hasPin) s.pinChangeTitle else s.pinSetTitle)
+            }
+            if (pinSavedBanner) {
+                Text(
+                    text = s.pinUpdatedMsg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            if (showPinDialog) {
+                ChangePinDialog(
+                    hasExistingPin = hasPin,
+                    onDismiss = { showPinDialog = false },
+                    onSaved = {
+                        showPinDialog = false
+                        pinSavedBanner = true
+                    }
+                )
+            }
         }
 
         LedgerCard(title = s.backupRestore, icon = Icons.Filled.Backup) {

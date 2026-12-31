@@ -25,10 +25,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Cake
 import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LocationCity
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.Storefront
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -61,12 +64,15 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.model.LocalAppStrings
 import com.example.model.WorldLanguages
 import com.example.ui.components.StatusPill
+import com.example.util.PinSecurity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -83,7 +89,8 @@ fun CreateAccountScreen(
         businessName: String,
         phone: String,
         city: String,
-        birthDate: String
+        birthDate: String,
+        pinCode: String
     ) -> Unit
 ) {
     val s = LocalAppStrings.current
@@ -94,6 +101,9 @@ fun CreateAccountScreen(
     var phone by rememberSaveable { mutableStateOf("") }
     var city by rememberSaveable { mutableStateOf("") }
     var birthDate by rememberSaveable { mutableStateOf("") }
+    var pinCode by rememberSaveable { mutableStateOf("") }
+    var confirmPin by rememberSaveable { mutableStateOf("") }
+    var pinVisible by rememberSaveable { mutableStateOf(false) }
     var errorMsg by rememberSaveable { mutableStateOf<String?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
 
@@ -281,6 +291,50 @@ fun CreateAccountScreen(
                         )
                     }
 
+                    OutlinedTextField(
+                        value = pinCode,
+                        onValueChange = { raw ->
+                            pinCode = raw.filter { it.isDigit() }.take(PinSecurity.PIN_LENGTH)
+                            errorMsg = null
+                        },
+                        label = { Text(s.pinCodeLabel) },
+                        supportingText = { Text(s.pinHint) },
+                        leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { pinVisible = !pinVisible },
+                                modifier = Modifier.testTag("create_account_pin_toggle")
+                            ) {
+                                Icon(
+                                    imageVector = if (pinVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = if (pinVisible) "Hide PIN" else "Show PIN"
+                                )
+                            }
+                        },
+                        visualTransformation = if (pinVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("create_account_pin_input")
+                    )
+
+                    OutlinedTextField(
+                        value = confirmPin,
+                        onValueChange = { raw ->
+                            confirmPin = raw.filter { it.isDigit() }.take(PinSecurity.PIN_LENGTH)
+                            errorMsg = null
+                        },
+                        label = { Text(s.pinConfirmLabel) },
+                        leadingIcon = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+                        visualTransformation = if (pinVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("create_account_confirm_pin_input")
+                    )
+
                     if (errorMsg != null) {
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer,
@@ -314,6 +368,8 @@ fun CreateAccountScreen(
                                 cleanPhone.isEmpty() -> errorMsg = s.createAccountPhoneRequired
                                 cleanCity.isEmpty() -> errorMsg = s.createAccountCityRequired
                                 cleanDob.isEmpty() -> errorMsg = s.createAccountDobRequired
+                                !PinSecurity.isValidPin(pinCode) -> errorMsg = s.pinRequiredError
+                                pinCode != confirmPin -> errorMsg = s.pinMismatchError
                                 else -> {
                                     errorMsg = null
                                     onCreateAccount(
@@ -321,7 +377,8 @@ fun CreateAccountScreen(
                                         cleanBusiness,
                                         cleanPhone,
                                         cleanCity,
-                                        cleanDob
+                                        cleanDob,
+                                        pinCode
                                     )
                                 }
                             }
