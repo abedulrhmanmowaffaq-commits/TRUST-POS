@@ -1,7 +1,11 @@
 package com.example
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -97,6 +101,7 @@ import com.example.ui.screens.PosScreen
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SubscriptionSection
 import com.example.ui.theme.TrustPosTheme
+import com.example.util.NotificationHelper
 import com.example.util.PdfAndExportHelper
 import com.example.util.PinSecurity
 import com.example.viewmodel.FlashKey
@@ -348,6 +353,28 @@ private fun TrustPosShell(
         while (true) {
             delay(5_000L)
             nowMs = System.currentTimeMillis()
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* Gracefully handled — user can toggle in Settings anytime */ }
+
+    LaunchedEffect(Unit) {
+        NotificationHelper.ensureChannel(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                val prefs = context.getSharedPreferences("trust_pos_prefs", Context.MODE_PRIVATE)
+                if (!prefs.getBoolean("notif_permission_asked", false)) {
+                    prefs.edit().putBoolean("notif_permission_asked", true).apply()
+                    PinSecurity.suppressNextAutoLock()
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
         }
     }
 
@@ -603,6 +630,19 @@ private fun TrustPosShell(
                                             onClearCart = viewModel::clearCart,
                                             onIssueAndPdf = {
                                                 viewModel.issueInvoice(data) { issued ->
+                                                    val qtyById = issued.items.associateBy({ it.id }, { it.qty })
+                                                    data.products.forEach { prod ->
+                                                        val sold = qtyById[prod.id] ?: return@forEach
+                                                        val remaining = (prod.stock - sold).coerceAtLeast(0L)
+                                                        if (remaining <= 5L) {
+                                                            NotificationHelper.notifyLowStock(
+                                                                context = context,
+                                                                storeName = data.config.resolvedStoreName(),
+                                                                productName = prod.name,
+                                                                remainingStock = remaining
+                                                            )
+                                                        }
+                                                    }
                                                     val pdfFile = PdfAndExportHelper.generateInvoicePdf(context, data.config, issued, s)
                                                     PinSecurity.suppressNextAutoLock()
                                                     PdfAndExportHelper.shareFile(
